@@ -465,3 +465,28 @@ const ICON = {
 // Ländernamen der Schlachtkarten für Vorschauen (lädt nur den kleinen Index)
 import('./laender/index.js').then(m => { window.__LAENDER = m.LAENDER; }).catch(() => {});
 hooks.menu();
+
+// ---------- Als App installieren ----------
+let installEvt = null;
+const standalone = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const instBtn = $('#btnInstall');
+instBtn.hidden = standalone();
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; instBtn.hidden = standalone(); });
+addEventListener('appinstalled', () => { installEvt = null; instBtn.hidden = true; });
+instBtn.onclick = async () => {
+  if (installEvt) {
+    const ev = installEvt; installEvt = null; ev.prompt();
+    const r = await ev.userChoice.catch(() => null);
+    if (r?.outcome === 'accepted') instBtn.hidden = true;
+    return;
+  }
+  const steps = isIOS
+    ? 'Öffne die Seite in <b>Safari</b>, tippe unten auf <b>Teilen</b> (Quadrat mit Pfeil nach oben) und dann auf <b>Zum Home-Bildschirm</b>.'
+    : /android/i.test(navigator.userAgent)
+      ? 'Tippe in <b>Chrome</b> oben rechts auf <b>⋮</b> und dann auf <b>App installieren</b> (oder <b>Zum Startbildschirm hinzufügen</b>).'
+      : 'Klicke in <b>Chrome</b> oder <b>Edge</b> rechts in der Adresszeile auf das Symbol <b>Installieren</b>, oder im Browsermenü auf <b>App installieren</b>.';
+  await modal({ img: 'legion', eyebrow: 'Imperium als App', title: 'Aufs Handy holen',
+    text: `<p>${steps}</p><p class="note">Danach startet Imperium wie eine App: eigenes Symbol, Vollbild, auch ohne Internet. Kostenlos, ohne Store und ohne Konto.</p>`,
+    btns: [{ label: 'Verstanden', primary: true }] });
+};

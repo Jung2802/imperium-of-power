@@ -1,5 +1,5 @@
 // Offline-Speicher: Beim ersten Öffnen wird alles geladen, danach läuft das Spiel ohne Internet.
-const VERSION = 'imperium-v5';
+const VERSION = 'imperium-v6';
 const FILES = [
   './', 'assets/fonts/cinzel-latin-400-normal.woff2', 'assets/fonts/cinzel-latin-600-normal.woff2', 'assets/fonts/cinzel-latin-700-normal.woff2',
   'assets/fonts/inter-latin-400-normal.woff2', 'assets/fonts/inter-latin-500-normal.woff2', 'assets/fonts/inter-latin-600-normal.woff2',

@@ -20,11 +20,14 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 const DEFAULT_SETUP = {
   mapId: 'welt', mode: 'klassisch', mods: { fog: false, blocked: false, portals: false, barbarians: false },
   opps: [{ f: 'germanen', lvl: 'mittel' }, { f: 'karthago', lvl: 'mittel' }, { f: 'mongolen', lvl: 'mittel' }],
-  cards: 'steigend', fortify: 'verbunden', speed: 'normal', intro: 'immer', name: 'Imperator',
+  cards: 'steigend', fortify: 'verbunden', fortMoves: 'beliebig', speed: 'normal', intro: 'immer', name: 'Imperator',
 };
+// Erweiterungen (Karriere) hängen sich hier ein
+export const hooks = {};
 let setup = { ...DEFAULT_SETUP, ...store.get('imp.setup', {}) };
 setup.mods = { ...DEFAULT_SETUP.mods, ...setup.mods };
 
+export const LVL_NAME = { leicht: 'Leicht', mittel: 'Mittel', schwer: 'Schwer', legendaer: 'Legendär' };
 const TIPS = [
   'Halte ganze Regionen. Jede bringt dir in jedem Zug Bonustruppen.',
   'Erobere in jedem Zug mindestens ein Gebiet, sonst gibt es keine Feldzugkarte.',
@@ -33,16 +36,20 @@ const TIPS = [
   'Truppen im Landesinneren nützen wenig. Verlege sie an die Grenze.',
   'Blitz würfelt für dich, bis die Schlacht entschieden ist.',
   'Gestrichelte Linien sind Seewege. Auch über sie darfst du angreifen.',
+  'Du darfst am Ende deines Zuges beliebig oft Truppen verlegen.',
+  'In der Karriere schützen Mauern die großen Städte. Belagerungsgerät aus der Schmiede hilft.',
+  'Artefakte findest du nach Siegen. Lege sie in der Schatzkammer an.',
+  'Wer die Hauptstadt eines Landes und die Hälfte seiner Städte hält, hat die Schlacht gewonnen.',
 ];
 
 // ---------- Bildschirme ----------
-function show(id) { $$('.screen').forEach(s => s.classList.toggle('is-active', s.id === id)); }
+export function show(id) { $$('.screen').forEach(s => s.classList.toggle('is-active', s.id === id)); }
 function applyName() {
   document.title = APP.name;
   $$('[data-app-name]').forEach(e => e.textContent = APP.name);
 }
 
-function loading(eyebrow, ms, next) {
+export function loading(eyebrow, ms, next) {
   const L = $('#loader');
   $('#loaderEyebrow').textContent = eyebrow;
   $('#loaderTip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
@@ -59,8 +66,9 @@ function soundIcon() {
     ? '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>'
     : '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="1.6"/></svg>';
 }
-function openMenu() {
+export function openMenu() {
   $('#btnContinue').hidden = !store.get('imp.save', null);
+  hooks.menu?.();
   soundIcon(); show('menu');
 }
 $('#btnSound').onclick = () => { sound.toggle(); soundIcon(); };
@@ -90,7 +98,7 @@ function renderSetup() {
     mc.appendChild(b);
   }
   bindSeg('#modeChoice', 'mode'); bindSeg('#cardsChoice', 'cards'); bindSeg('#fortChoice', 'fortify');
-  bindSeg('#speedChoice', 'speed'); bindSeg('#introChoice', 'intro');
+  bindSeg('#speedChoice', 'speed'); bindSeg('#introChoice', 'intro'); bindSeg('#fortMovesChoice', 'fortMoves');
   $$('#modChoice input').forEach(i => { i.checked = !!setup.mods[i.dataset.mod]; i.onchange = () => setup.mods[i.dataset.mod] = i.checked; });
   $('#myName').value = setup.name;
   $('#myName').oninput = e => setup.name = e.target.value.trim() || 'Imperator';
@@ -105,7 +113,7 @@ function renderOpps() {
     const taken = setup.opps.map(x => x.f);
     row.innerHTML = `<span class="em" style="background:${F.color};color:${F.ink}">${emblemSVG(o.f)}</span>
       <select aria-label="Volk von Gegner ${i + 1}">${BOT_FACTIONS.map(f => `<option value="${f}" ${f === o.f ? 'selected' : ''} ${f !== o.f && taken.includes(f) ? 'disabled' : ''}>${FACTIONS[f].name}</option>`).join('')}</select>
-      <span class="lvl">${['leicht', 'mittel', 'schwer'].map(l => `<button data-l="${l}" aria-pressed="${o.lvl === l}">${l[0].toUpperCase() + l.slice(1)}</button>`).join('')}</span>`;
+      <span class="lvl">${['leicht', 'mittel', 'schwer', 'legendaer'].map(l => `<button data-l="${l}" aria-pressed="${o.lvl === l}">${LVL_NAME[l]}</button>`).join('')}</span>`;
     $('select', row).onchange = e => { o.f = e.target.value; renderOpps(); };
     $('.lvl', row).onclick = e => { const b = e.target.closest('button'); if (b) { o.lvl = b.dataset.l; renderOpps(); } };
     box.appendChild(row);
@@ -113,16 +121,16 @@ function renderOpps() {
 }
 $('#oppMinus').onclick = () => { if (setup.opps.length > 1) { setup.opps.pop(); renderOpps(); } };
 $('#oppPlus').onclick = () => {
-  if (setup.opps.length >= 5) return;
+  if (setup.opps.length >= 7) return;
   const f = BOT_FACTIONS.find(f => !setup.opps.some(o => o.f === f));
   setup.opps.push({ f, lvl: setup.opps.at(-1)?.lvl || 'mittel' }); renderOpps();
 };
 $('#btnStart').onclick = () => {
   store.set('imp.setup', setup);
   const players = [{ name: setup.name, faction: 'rom', human: true },
-    ...setup.opps.map(o => ({ name: FACTIONS[o.f].name, faction: o.f, bot: o.lvl }))];
+    ...setup.opps.map(o => ({ name: FACTIONS[o.f].name, faction: o.f, bot: o.lvl, persona: FACTIONS[o.f].persona }))];
   if (setup.mods.barbarians) players.push({ name: 'Barbaren', faction: 'barbaren', bot: 'barb', barb: true });
-  const g = Game.create({ mapId: setup.mapId, settings: { mode: setup.mode, mods: { ...setup.mods }, cards: setup.cards, fortify: setup.fortify }, players });
+  const g = Game.create({ mapId: setup.mapId, settings: { mode: setup.mode, mods: { ...setup.mods }, cards: setup.cards, fortify: setup.fortify, fortifyMoves: setup.fortMoves }, players });
   sound.march();
   loading('Die Legionen sammeln sich', 2600, () => startGame(g));
 };
@@ -131,20 +139,25 @@ $('#btnStart').onclick = () => {
 let G = null;
 let ui = {};
 let board = null;
-const human = () => G.s.players.find(p => p.human);
+export const getG = () => G;
+export const getUI = () => ui;
+const human = () => G.s.players.find(p => p.human) || G.s.players[0];
 const isHumanTurn = () => G && G.cur().human && G.s.phase !== 'over';
 const F = p => FACTIONS[p.faction] || FACTIONS.barbaren;
 
-function avatar(p) {
+export function avatar(p) {
   const f = F(p);
-  return f.portrait && p.human
-    ? `<span class="av" style="--c:${f.color}"><img src="${f.portrait}" alt=""></span>`
+  const img = p.human ? f.portrait : f.leader;
+  return img
+    ? `<span class="av" style="--c:${f.color}"><img src="${img}" alt=""></span>`
     : `<span class="av" style="--c:${f.color};background:${f.color};color:${f.ink}">${emblemSVG(p.faction)}</span>`;
 }
 
-function startGame(g) {
+// opts.mode: 'spiel' (schnelles Spiel), 'karriere' (Weltkarte) oder 'schlacht' (Länderschlacht der Karriere)
+export function startGame(g, opts = {}) {
   G = g;
-  ui = { sel: null, target: null, amt: 1, undo: [], fortFrom: null, fortTo: null, busy: false, battleKey: null, fast: false, lastConts: null };
+  ui = { sel: null, target: null, amt: 1, undo: [], fortFrom: null, fortTo: null, busy: false, battleKey: null, fast: false, lastConts: null,
+    mode: opts.mode || 'spiel', token: Symbol('spiel'), onEnd: opts.onEnd, save: opts.save };
   show('game');
   buildBoard();
   render();
@@ -152,16 +165,18 @@ function startGame(g) {
   save();
   ui.lastConts = humanConts();
   if (!store.get('imp.hintQuer', false) && innerHeight > innerWidth) { toast('Tipp: Im Querformat siehst du mehr von der Karte.'); store.set('imp.hintQuer', true); }
+  if (ui.mode === 'karriere') return;
   nextTurn(true);
 }
-function save() {
+export function save() {
   if (!G) return;
+  if (ui.mode !== 'spiel') { ui.save?.(G); return; }
   if (G.s.phase === 'over') { store.del('imp.save'); return; }
   store.set('imp.save', { state: G.s, setup });
 }
 
 // ---------- Karte ----------
-function buildBoard() {
+export function buildBoard() {
   const m = G.map;
   const host = $('#board'); host.innerHTML = '';
   const svg = el('svg', { viewBox: `0 0 ${m.width} ${m.height}`, preserveAspectRatio: 'xMidYMid meet', role: 'img', 'aria-label': 'Spielkarte' }, host);
@@ -206,11 +221,16 @@ function buildBoard() {
     const outer = el('g', { transform: `translate(${t.cx},${t.cy})` }, gChips);
     const mid = el('g', {}, outer);
     const g = el('g', { class: 'chip' }, mid);
+    const wl = el('circle', { r: 9.2, class: 'wall', visibility: 'hidden' }, g);
     const c = el('circle', { r: 7, class: 'bg' }, g);
     const cap = el('path', { d: 'M-4,-8.5L-2.4,-12.2L0,-9.6L2.4,-12.2L4,-8.5Z', class: 'cap', visibility: 'hidden' }, g);
     const tx = el('text', { y: 0.3 }, g);
     const bx = el('path', { d: 'M-3,-3L3,3M3,-3L-3,3', class: 'blockx', visibility: 'hidden' }, g);
-    chips[t.id] = { g, c, tx, cap, bx, outer, mid };
+    chips[t.id] = { g, c, tx, cap, bx, outer, mid, wl };
+  }
+  // Länderschlacht: Hinweise auf die Nachbarländer am Kartenrand
+  for (const nb of m.neighbors || []) {
+    const t = el('text', { x: nb.x, y: nb.y, class: 'nbname' }, root); t.textContent = nb.name;
   }
   const fx = el('g', {}, root);
   board = { svg, root, paths, chips, names, fx, vb: { x: 0, y: 0, w: m.width, h: m.height } };
@@ -218,7 +238,7 @@ function buildBoard() {
   bindPanZoom();
 }
 
-function fitView() {
+export function fitView() {
   const m = G.map, r = board.svg.getBoundingClientRect();
   const short = innerHeight <= 500;
   const pad = 1.03, topPad = short ? 50 : 66, botPad = short ? 6 : ($('#dock').offsetHeight || 110) + 18;
@@ -309,7 +329,7 @@ function visible(id) {
   return G.adj(id).some(n => G.s.owner[n] === h.idx);
 }
 
-function render() {
+export function render() {
   const s = G.s, h = human();
   const capOf = new Set(Object.values(s.capitals));
   const sel = ui.sel || ui.fortFrom;
@@ -338,21 +358,26 @@ function render() {
     ch.tx.textContent = s.troops[id];
     ch.c.setAttribute('r', s.troops[id] >= 100 ? 8.6 : 7);
     ch.cap.setAttribute('visibility', capOf.has(id) ? 'visible' : 'hidden');
+    const w = s.walls?.[id] || 0;
+    ch.wl.setAttribute('visibility', w ? 'visible' : 'hidden');
+    if (w) ch.wl.setAttribute('class', 'wall wall--' + Math.min(3, w));
+    hooks.chip?.(id, ch, p);
     if (id === sel) p.classList.add('is-sel');
     else if (targets.has(id)) p.classList.add('is-target');
     else if (sel && isHumanTurn()) p.classList.add('is-dim');
   }
   renderHud();
   renderDock();
+  hooks.afterRender?.();
 }
 
-function floatText(id, txt, color) {
+export function floatText(id, txt, color) {
   const t = G.T.get(id); if (!visible(id)) return;
   const e = el('text', { x: t.cx, y: t.cy - 9, class: 'float', fill: color }, board.fx); e.textContent = txt;
   setTimeout(() => e.remove(), 1150);
 }
-function pop(id) { const g = board.chips[id].g; g.classList.remove('is-pop'); void g.getBBox(); g.classList.add('is-pop'); }
-function arrow(from, to, ms = 600) {
+export function pop(id) { const g = board.chips[id].g; g.classList.remove('is-pop'); void g.getBBox(); g.classList.add('is-pop'); }
+export function arrow(from, to, ms = 600) {
   if (!visible(from) && !visible(to)) return;
   const a = G.T.get(from), b = G.T.get(to);
   const mx = (a.cx + b.cx) / 2, my = (a.cy + b.cy) / 2 - Math.hypot(b.cx - a.cx, b.cy - a.cy) * 0.25;
@@ -363,8 +388,11 @@ function arrow(from, to, ms = 600) {
 // ---------- HUD ----------
 const PHASE = { reinforce: 'Verstärken', attack: 'Angreifen', fortify: 'Verlegen', over: 'Ende' };
 function renderHud() {
+  if (hooks.hud?.()) return;
   const p = G.cur();
-  $('#hudPlayer').innerHTML = `<div class="pchip">${avatar(p)}<div><b>${esc(p.name)}</b><small>Runde ${G.s.round} · ${p.human ? PHASE[G.s.phase] : 'am Zug'}</small></div></div>`;
+  const q = G.conquestStatus?.();
+  const qtxt = q ? ` · Städte ${q.held}/${q.need}${q.hasCapital ? ' · Hauptstadt ✓' : ''} · Runde ${G.s.round}/${G.s.conquest.maxRounds}` : '';
+  $('#hudPlayer').innerHTML = `<div class="pchip">${avatar(p)}<div><b>${esc(p.name)}</b><small>${q ? '' : 'Runde ' + G.s.round + ' · '}${p.human ? PHASE[G.s.phase] : 'am Zug'}${qtxt}</small></div></div>`;
   const h = human();
   $('#cardCount').textContent = h.cards.length;
   $('#cardCount').hidden = G.s.settings.cards === 'aus';
@@ -373,8 +401,9 @@ function renderHud() {
 }
 
 // ---------- Dock (untere Leiste) ----------
-function dock(html) { const d = $('#dock'); d.classList.toggle('is-hidden', !html); if (html) d.innerHTML = html; return d; }
-function renderDock() {
+export function dock(html) { const d = $('#dock'); d.classList.toggle('is-hidden', !html); if (html) d.innerHTML = html; return d; }
+export function renderDock() {
+  if (hooks.dock?.()) return;
   const s = G.s;
   if (s.phase === 'over') return dock('');
   const p = G.cur();
@@ -393,7 +422,7 @@ function renderDock() {
     }
     const sets = G.sets(p.idx).length;
     const d = dock(`<div class="dock__row"><span class="big">${s.reinforcements}</span>
-      <div class="dock__info"><b>Verstärkung</b><small>${s.reinforcements ? 'Tippe auf deine Gebiete' : 'Alle Truppen stehen'}</small></div>
+      <div class="dock__info"><b>${invasion() ? 'Invasionsheer' : 'Verstärkung'}</b><small>${s.reinforcements ? (invasion() ? 'Setze dein Heer auf die Brückenköpfe' : 'Tippe auf deine Gebiete') : 'Alle Truppen stehen'}</small></div>
       <div class="chips" id="dAmt"><button data-a="1">1</button><button data-a="5">5</button><button data-a="all">Alle</button></div></div>
       <div class="dock__row"><button class="btn btn--sm btn--ghost" id="dUndo" ${ui.undo.length ? '' : 'disabled'}>Zurück</button>
       ${s.settings.cards !== 'aus' ? `<button class="btn btn--sm btn--ghost" id="dCards">Karten${sets ? ' · Satz bereit' : ''}</button>` : ''}
@@ -421,16 +450,22 @@ function renderDock() {
     if (ui.fortFrom && ui.fortTo) {
       const max = s.troops[ui.fortFrom] - 1;
       return dockMove({ from: ui.fortFrom, to: ui.fortTo, min: 1, max }, 'Verlegen', 'Verlegen', n => {
-        G.fortify(ui.fortFrom, ui.fortTo, n); pop(ui.fortTo); sound.drum(0, .5);
-        ui.fortFrom = ui.fortTo = null; endHumanTurn();
+        const to = ui.fortTo;
+        G.fortify(ui.fortFrom, to, n); pop(to); floatText(to, '+' + n, '#e2c27a'); sound.drum(0, .5);
+        ui.fortFrom = ui.fortTo = null;
+        if (G.fortifyLeft() <= 0) return endHumanTurn();
+        render(); save();
       }, () => { ui.fortTo = null; render(); });
     }
-    const d = dock(`<div class="dock__row"><div class="dock__info"><b>Verlegen</b><small>${ui.fortFrom ? 'Wähle das Zielgebiet' : 'Ein Truppenzug zwischen eigenen Gebieten, dann endet dein Zug'}</small></div>
+    const left = G.fortifyLeft();
+    const lim = left === Infinity ? 'Verschiebe beliebig oft zwischen eigenen Gebieten' : `Noch ${left} Verlegung${left === 1 ? '' : 'en'} in diesem Zug`;
+    const d = dock(`<div class="dock__row"><div class="dock__info"><b>Verlegen${s.fortifyCount ? ' · ' + s.fortifyCount + ' erledigt' : ''}</b><small>${ui.fortFrom ? 'Wähle das Zielgebiet' : lim + '. Danach den Zug beenden.'}</small></div>
       <button class="btn btn--primary btn--sm" id="dEnd">Zug beenden</button></div>`);
     $('#dEnd', d).onclick = () => { ui.fortFrom = null; endHumanTurn(); };
   }
 }
 
+const invasion = () => G.s.conquest && G.s.round === 1 && G.s.turn === G.s.conquest.attacker;
 function dockMove(m, title, verb, done, cancel) {
   const s = G.s;
   const val = m.max;
@@ -458,11 +493,12 @@ function dockBattle(last) {
   if (last) {
     const pairs = Math.min(last.ra.length, last.rd.length);
     dice = `<div class="dock__row" style="justify-content:center;gap:18px"><div class="dice">${last.ra.map((v, i) => dieHTML(v, A, i < pairs && v <= last.rd[i])).join('')}</div>
-      <span class="vs">${last.la ? '−' + last.la : ''} · ${last.ld ? '−' + last.ld : ''}</span>
+      <span class="vs">${last.la ? '−' + last.la : ''} · ${last.ld ? '−' + last.ld : ''}${last.wall ? `<br><small class="wallnote">Mauer +${last.wall}</small>` : ''}</span>
       <div class="dice">${last.rd.map((v, i) => dieHTML(v, D, i < pairs && last.ra[i] > v)).join('')}</div></div>`;
   }
+  const wv = G.wallOf(t, A);
   const d = dock(`<div class="duel"><div class="side">${avatar(A)}<div><b>${s.troops[a]}</b><small>${esc(G.T.get(a).name)}</small></div></div>
-    <span class="vs">gegen</span>
+    <span class="vs">${wv ? `Mauer ${wv}` : 'gegen'}</span>
     <div class="side side--def">${avatar(D)}<div><b>${s.troops[t]}</b><small>${esc(G.T.get(t).name)}</small></div></div></div>
     ${dice}
     <div class="dock__row"><button class="btn btn--sm btn--ghost" id="bBack">Anderes Ziel</button><button class="btn btn--sm btn--ghost" id="bEnd">Verlegen</button><span style="flex:1"></span>
@@ -481,6 +517,7 @@ function endAttack() {
 
 // ---------- Spielzüge des Menschen ----------
 function onTap(id) {
+  if (hooks.tap && hooks.tap(id)) return;
   if (!isHumanTurn() || ui.busy) return;
   const s = G.s, me = G.cur().idx;
   if (id === null) { if (!s.pendingMove) { ui.sel = null; ui.target = null; if (!ui.fortTo) ui.fortFrom = null; render(); } return; }
@@ -529,9 +566,12 @@ async function selectTarget(id) {
   render();
 }
 
-function playIntro(eyebrow, title, vs) {
+export function playIntro(eyebrow, title, vs, img) {
   return new Promise(res => {
     const I = $('#intro');
+    const pic = img || (G?.s?.conquest ? 'assets/img/belagerung.webp' : 'assets/img/legion.webp');
+    $('#intro img').src = pic;
+    $('#intro source').srcset = pic.replace('.webp', '-hoch.webp');
     $('#introEyebrow').textContent = eyebrow; $('#introTitle').textContent = title; $('#introVs').textContent = vs;
     I.classList.remove('is-off'); I.classList.add('is-on');
     sound.march();
@@ -605,6 +645,7 @@ function checkConts() {
 }
 
 function endHumanTurn() {
+  if (!isHumanTurn()) return;
   ui.sel = ui.target = ui.fortFrom = ui.fortTo = null;
   const h = human(), before = h.cards.length;
   G.endTurn();
@@ -613,7 +654,47 @@ function endHumanTurn() {
 }
 
 // ---------- Ablauf ----------
+// Verlauf für die Grafik am Ende: Gebiete je Spieler pro Runde
+function recordRound() {
+  const s = G.s; s.hist ||= [];
+  if (s.hist.length && s.hist.at(-1).r === s.round) return;
+  s.hist.push({ r: s.round, n: s.players.map(p => G.owned(p.idx).length) });
+  if (s.hist.length > 300) s.hist.shift();
+}
+// Warnungen, damit niemand vom plötzlichen Sieg eines Gegners überrascht wird
+function threatWarnings() {
+  const s = G.s, h = human();
+  if (s.settings.mode === 'hauptstadt') {
+    const caps = Object.values(s.capitals);
+    for (const p of s.players) {
+      if (p.human || p.barb || !p.alive) continue;
+      const held = caps.filter(id => s.owner[id] === p.idx).length;
+      if (held >= caps.length - 1 && caps.length > 1) toast(`Achtung: <b>${esc(p.name)}</b> hält ${held} von ${caps.length} Hauptstädten. Nimmt er noch eine, gewinnt er.`, true);
+    }
+    const mine = s.capitals[h.idx];
+    if (mine && s.owner[mine] !== h.idx) toast(`Deine Hauptstadt <b>${esc(G.T.get(mine).name)}</b> ist in Feindeshand. Hol sie zurück!`);
+  }
+  if (s.settings.mode === 'missionen') {
+    for (const p of s.players) {
+      if (p.human || p.barb || !p.alive || !p.mission) continue;
+      const pr = missionProgress(p);
+      if (pr >= .8) toast(`Späher melden: <b>${esc(p.name)}</b> steht kurz vor der Erfüllung seines Geheimauftrags.`, true);
+    }
+  }
+}
+function missionProgress(p) {
+  const m = p.mission, mine = G.owned(p.idx);
+  if (m.kind === 'gebiete') return mine.filter(id => G.s.troops[id] >= m.min).length / m.n;
+  if (m.kind === 'kontinente') {
+    const ts = m.conts.flatMap(c => G.contTerritories(c));
+    return ts.filter(id => G.s.owner[id] === p.idx).length / ts.length;
+  }
+  if (m.kind === 'vernichte') { const t = G.s.players[m.target]; return t.alive ? 1 - G.owned(t.idx).length / 12 : 1; }
+  return 0;
+}
 async function nextTurn(first) {
+  if (!G) return;
+  recordRound();
   render();
   if (G.s.phase === 'over') return finish();
   const p = G.cur();
@@ -621,7 +702,9 @@ async function nextTurn(first) {
     ui.undo = []; ui.amt = 1; ui.fast = false;
     sound.horn();
     const inc = G.income(p.idx);
-    toast(`Dein Zug · Runde ${G.s.round}. +${inc.total} Truppen${inc.conts.length ? ' (davon Regionen: ' + inc.conts.join(', ') + ')' : ''}`);
+    toast(`Dein Zug · Runde ${G.s.round}. +${inc.total} Truppen${inc.conts.length ? ' (davon Regionen: ' + inc.conts.join(', ') + ')' : ''}${inc.extra ? ` · Nachschub +${inc.extra}` : ''}`);
+    if (!first) threatWarnings();
+    if (G.s.conquest && G.s.conquest.maxRounds - G.s.round <= 2 && G.s.conquest.attacker === p.idx) toast(`Der Winter naht: noch ${G.s.conquest.maxRounds - G.s.round + 1} Runde(n), dann muss das Heer abziehen.`, true);
     if (G.s.mustTrade) openCards();
     return;
   }
@@ -629,11 +712,18 @@ async function nextTurn(first) {
 }
 
 async function runBot() {
+  // Jeder Bot-Lauf gehört zu genau einem Spiel. Wechselt das Spiel (Menü, Fortsetzen), bricht der alte Lauf ab.
+  const myG = G, token = ui.token;
+  const stale = () => G !== myG || ui.token !== token;
+  if (ui.running === token) return; // läuft schon
+  ui.running = token;
   ui.busy = true; ui.fast = false;
   const speedOf = () => ui.fast || setup.speed === 'schnell' ? .3 : setup.speed === 'sofort' ? 0 : 1;
   renderHud(); renderDock();
   await sleep(250 * speedOf());
+  if (stale()) return;
   for (const ev of botTurn(G)) {
+    if (stale()) return;
     const sp = speedOf();
     if (!sp) continue;
     if (ev.type === 'place') { if (visible(ev.id)) { pop(ev.id); floatText(ev.id, '+' + ev.n, '#e2c27a'); render(); await sleep(260 * sp); } }
@@ -647,10 +737,12 @@ async function runBot() {
       if (r.conquered && r.eliminated !== null) toast(`<b>${esc(G.s.players[r.eliminated].name)}</b> ist vernichtet.`, true);
     }
     else if (ev.type === 'move') { render(); await sleep(150 * sp); }
-    else if (ev.type === 'fortify') { if (visible(ev.to)) { arrow(ev.from, ev.to, 500 * sp + 100); pop(ev.to); render(); await sleep(450 * sp); } }
+    else if (ev.type === 'fortify') { if (visible(ev.to)) { arrow(ev.from, ev.to, 500 * sp + 100); pop(ev.to); render(); await sleep(320 * sp); } }
+    if (stale()) return;
     if (G.s.phase === 'over') break;
   }
-  ui.busy = false;
+  if (stale()) return;
+  ui.busy = false; ui.running = null;
   checkConts();
   if (G.s.phase === 'over') { render(); return finish(); }
   if (!human().alive) { render(); return finish(); }
@@ -665,13 +757,13 @@ const CARD_ICON = {
   katapult: '<svg viewBox="0 0 24 24"><path d="M3 20h18M6 20l3-5h6l3 5M8 15L18.5 5.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><circle cx="19" cy="4.8" r="2.2" fill="currentColor"/></svg>',
   adler: `<svg viewBox="0 0 24 24">${EMBLEMS.adler}</svg>`,
 };
-function sheet(html) {
+export function sheet(html) {
   const S = $('#sheet'); S.innerHTML = html; S.classList.add('is-open');
   $('[data-close]', S)?.addEventListener('click', closeSheet);
   return S;
 }
-function closeSheet() { $('#sheet').classList.remove('is-open'); }
-const sheetHead = t => `<div class="sheet__head"><h2 class="h2">${t}</h2><button class="iconbtn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.6"/></svg></button></div>`;
+export function closeSheet() { $('#sheet').classList.remove('is-open'); }
+export const sheetHead = t => `<div class="sheet__head"><h2 class="h2">${t}</h2><button class="iconbtn" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.6"/></svg></button></div>`;
 
 function openCards() {
   const h = human(), s = G.s;
@@ -726,21 +818,25 @@ function openPause() {
       <button class="btn" id="pView">Karte zentrieren</button>
       <button class="btn" id="pSound">Ton ${sound.on ? 'aus' : 'an'}</button>
       <button class="btn" id="pRules">Spielregeln</button>
-      <button class="btn" id="pMenu">Zum Hauptmenü</button>
+      ${G.s.conquest && isHumanTurn() && G.s.players[G.s.conquest.attacker].human ? '<button class="btn" id="pRetreat">Rückzug befehlen</button>' : ''}
+      <button class="btn" id="pMenu">${ui.mode === 'spiel' ? 'Zum Hauptmenü' : 'Zur Karriere'}</button>
     </div><p class="note" style="margin-top:16px">Der Feldzug wird automatisch gespeichert.</p>`);
+  if ($('#pRetreat', S)) $('#pRetreat', S).onclick = () => {
+    const n = G.retreat(); closeSheet(); toast(`Das Heer zieht sich mit ${n} Mann zurück.`); render(); finish();
+  };
   $('#pResume', S).onclick = closeSheet;
   $('#pView', S).onclick = () => { board.vb = { ...board.home }; applyView(); closeSheet(); };
   $('#pSound', S).onclick = () => { sound.toggle(); openPause(); };
   $('#pRules', S).onclick = () => { closeSheet(); show('rules'); $$('[data-back]').forEach(b => b.onclick = () => { show('game'); $$('[data-back]').forEach(x => x.onclick = openMenu); }); };
-  $('#pMenu', S).onclick = () => { closeSheet(); save(); G = null; openMenu(); };
+  $('#pMenu', S).onclick = () => { closeSheet(); save(); const m = ui.mode; G = null; ui.token = null; if (m !== 'spiel' && hooks.leave) hooks.leave(m); else openMenu(); };
 }
 $('#btnCards').onclick = openCards;
 $('#btnPlayers').onclick = openPlayers;
 $('#btnMission').onclick = openMission;
-$('#btnMenu').onclick = openPause;
+$('#btnMenu').onclick = () => (hooks.pause?.() || openPause());
 
 // ---------- Hinweise ----------
-function toast(html, gold) {
+export function toast(html, gold) {
   const t = document.createElement('div'); t.className = 'toast' + (gold ? ' toast--gold' : ''); t.innerHTML = html;
   const box = $('#toasts'); box.appendChild(t);
   while (box.children.length > 3) box.firstChild.remove();
@@ -748,8 +844,24 @@ function toast(html, gold) {
 }
 
 // ---------- Ende ----------
-function finish() {
+const REASON = {
+  vernichtung: w => `${w} hat alle Gegner vernichtet.`,
+  mission: w => `${w} hat seinen Geheimauftrag erfüllt.`,
+  hauptstaedte: w => `${w} hält alle Hauptstädte.`,
+};
+function chartSVG(s) {
+  const H = s.hist || []; if (H.length < 2) return '';
+  const W = 320, Hh = 90, max = Math.max(...H.flatMap(r => r.n), 1), n = H.length - 1;
+  const lines = s.players.map((p, i) => {
+    const pts = H.map((r, k) => `${(k / n * W).toFixed(1)},${(Hh - (r.n[i] || 0) / max * Hh).toFixed(1)}`).join(' ');
+    return `<polyline points="${pts}" fill="none" stroke="${F(p).color}" stroke-width="${p.human ? 2.4 : 1.4}" stroke-linejoin="round" opacity="${p.human ? 1 : .8}"/>`;
+  }).join('');
+  return `<figure class="chart"><svg viewBox="-2 -4 ${W + 4} ${Hh + 8}" preserveAspectRatio="none" aria-label="Gebiete je Heer über die Runden">${lines}</svg><figcaption>Gebiete je Heer, Runde 1 bis ${H.at(-1).r}</figcaption></figure>`;
+}
+export function finish() {
   if (!G || ui.finished) return; ui.finished = true;
+  if (ui.mode !== 'spiel' && ui.onEnd) { const g = G; setTimeout(() => ui.onEnd(g), 900); return; }
+  recordRound();
   const s = G.s, h = human();
   const win = s.winner === h.idx;
   const w = s.players[s.winner];
@@ -760,7 +872,9 @@ function finish() {
     E.innerHTML = `<img src="assets/img/${win ? 'legion' : 'kommandant'}.webp" alt="">
       <div class="end__body"><p class="eyebrow">${win ? 'Der Senat jubelt' : 'Der Feldzug ist verloren'}</p>
       <h1 class="title title--xl">${win ? 'Sieg' : 'Niederlage'}</h1>
-      <p class="lede" style="margin:18px auto 0">${win ? `${esc(h.name)} herrscht über ${G.map.id === 'orbis' ? 'die Alte Welt' : 'die Welt'}.` : w ? `${esc(w.name)} hat den Feldzug gewonnen.` : 'Rom ist gefallen.'}</p>
+      <p class="lede" style="margin:18px auto 0">${win ? `${esc(h.name)} herrscht über ${G.map.id === 'orbis' ? 'die Alte Welt' : 'die Welt'}.` : w ? (REASON[s.winReason]?.(esc(w.name)) || `${esc(w.name)} hat den Feldzug gewonnen.`) : 'Rom ist gefallen.'}</p>
+      ${!win && w && s.winReason === 'mission' ? `<p class="note" style="margin-top:8px">Auftrag: ${esc(G.missionText(w.mission))}</p>` : ''}
+      ${chartSVG(s)}
       <div class="end__stats"><div><b>${s.round}</b>Runden</div><div><b>${h.stats.conquered}</b>Eroberungen</div><div><b>${h.stats.killed}</b>Völker besiegt</div></div>
       <div class="end__btns"><button class="btn btn--primary" id="eNew">Neuer Feldzug</button><button class="btn" id="eMenu">Hauptmenü</button></div></div>`;
     $('#eNew', E).onclick = () => { renderSetup(); show('setup'); };

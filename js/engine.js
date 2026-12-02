@@ -1,6 +1,10 @@
 // Spielregeln. Reiner Zustand ohne DOM, damit Bots und Tests ihn direkt nutzen können.
 import { MAPS } from './map-data.js';
 
+// Kartenregister: feste Karten plus Schlachtkarten der Karriere (werden zur Laufzeit angemeldet)
+export const MAP_REGISTRY = { ...MAPS };
+export const registerMaps = obj => Object.assign(MAP_REGISTRY, obj);
+
 export const CARD_TYPES = ['legionaer', 'reiter', 'katapult'];
 export const CARD_NAMES = { legionaer: 'Legionär', reiter: 'Reiter', katapult: 'Katapult', adler: 'Adler' };
 const STEIGEND = [4, 6, 8, 10, 12, 15];
@@ -9,25 +13,32 @@ const START_TROOPS = { 2: 40, 3: 35, 4: 30, 5: 25, 6: 20 };
 export const rnd = n => Math.floor(Math.random() * n);
 export const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const rollDice = n => Array.from({ length: n }, () => 1 + rnd(6)).sort((a, b) => b - a);
+// Würfel mit Ausrüstung: bis zu `rerolls` Einsen werden neu geworfen
+function rollMod(n, rerolls = 0) {
+  const r = Array.from({ length: n }, () => 1 + rnd(6));
+  for (let k = 0; k < rerolls; k++) { const i = r.indexOf(1); if (i < 0) break; r[i] = 1 + rnd(6); }
+  return r.sort((a, b) => b - a);
+}
 
 export class Game {
   constructor(state) {
     this.s = state;
-    this.map = MAPS[state.mapId];
+    this.map = MAP_REGISTRY[state.mapId];
+    if (!this.map) throw new Error('Karte unbekannt: ' + state.mapId);
     this.T = new Map(this.map.territories.map(t => [t.id, t]));
     this.buildGraph();
   }
 
   // ---------- Aufbau ----------
   static create({ mapId, settings, players }) {
-    const map = MAPS[mapId];
+    const map = MAP_REGISTRY[mapId];
     const ids = map.territories.map(t => t.id);
     const s = {
       v: 1, mapId, settings, round: 1, turn: 0, phase: 'setup', reinforcements: 0, tradeCount: 0,
-      owner: {}, troops: {}, blocked: [], portals: [], capitals: {}, deck: [], discard: [],
-      players: players.map((p, i) => ({ ...p, idx: i, alive: true, cards: [], mission: null, conqueredThisTurn: false,
+      owner: {}, troops: {}, blocked: [], portals: [], capitals: {}, deck: [], discard: [], walls: {}, fortifyCount: 0,
+      players: players.map((p, i) => ({ mods: {}, ...p, idx: i, alive: true, cards: [], mission: null, conqueredThisTurn: false,
         stats: { conquered: 0, lost: 0, killed: 0, diceWon: 0 } })),
-      winner: null, log: [], pendingMove: null, mustTrade: false, returnPhase: null, lastAttack: null,
+      winner: null, winReason: null, log: [], pendingMove: null, mustTrade: false, returnPhase: null, lastAttack: null,
     };
     const g = new Game(s);
     const mods = settings.mods || {};
@@ -109,6 +120,29 @@ export class Game {
     return g;
   }
 
+  // Eroberungsschlacht der Karriere: Besitz und Truppen sind vorgegeben.
+  // conquest = { attacker, defender, capital, need (Anteil der Städte), maxRounds }
+  static createBattle({ mapId, settings, players, owner, troops, walls = {}, conquest, first = 0 }) {
+    const map = MAP_REGISTRY[mapId];
+    const s = {
+      v: 2, mapId, settings: { mode: 'eroberung', mods: {}, cards: 'steigend', fortify: 'verbunden', ...settings },
+      round: 1, turn: first, phase: 'setup', reinforcements: 0, tradeCount: 0,
+      owner: { ...owner }, troops: { ...troops }, blocked: [], portals: [], capitals: {}, deck: [], discard: [],
+      walls: { ...walls }, fortifyCount: 0, conquest: { need: 0.5, ...conquest },
+      players: players.map((p, i) => ({ mods: {}, ...p, idx: i, alive: true, cards: [], mission: null, conqueredThisTurn: false,
+        stats: { conquered: 0, lost: 0, killed: 0, diceWon: 0 } })),
+      winner: null, winReason: null, log: [], pendingMove: null, mustTrade: false, returnPhase: null, lastAttack: null,
+    };
+    if (conquest.capital) s.capitals[conquest.defender] = conquest.capital;
+    const g = new Game(s);
+    const ids = map.territories.map(t => t.id);
+    s.deck = shuffle([...ids.map((id, i) => ({ t: id, type: CARD_TYPES[i % 3] })), { t: null, type: 'adler' }, { t: null, type: 'adler' }]);
+    for (const p of s.players) p.cards = (p.startCards || 0) > 0 ? Array.from({ length: p.startCards }, () => s.deck.pop()) : [];
+    g.log(`Die Schlacht um ${map.name} beginnt.`);
+    g.startTurn();
+    return g;
+  }
+
   // ---------- Graph ----------
   buildGraph() {
     const s = this.s; const blocked = new Set(s.blocked || []);
@@ -133,17 +167,25 @@ export class Game {
 
   // ---------- Verstärkung ----------
   income(pi) {
-    const n = this.owned(pi).length;
-    let inc = Math.max(3, Math.floor(n / 3));
+    const p = this.s.players[pi], mods = p.mods || {};
+    const mine = this.owned(pi), n = mine.length;
+    // Schlachtkarten: große Städte zählen mehr (Feld "val" am Gebiet)
+    const weight = this.map.cityValues ? mine.reduce((a, id) => a + (this.T.get(id).val || 1), 0) : n;
+    const min = this.s.settings.minIncome ?? 3;
+    const base = Math.max(min, Math.floor(weight / 3));
+    let inc = base;
     const conts = [];
     for (const [c, info] of Object.entries(this.map.continents)) if (this.ownsCont(pi, c)) { inc += info.bonus; conts.push(info.name); }
-    return { total: inc, base: Math.max(3, Math.floor(n / 3)), conts };
+    if (mods.incomeMul !== undefined) inc = Math.max(1, Math.round(inc * mods.incomeMul));
+    const extra = n ? (mods.reinf || 0) : 0;
+    inc += extra;
+    return { total: inc, base, conts, extra };
   }
 
   startTurn() {
     const s = this.s, p = this.cur();
     p.conqueredThisTurn = false;
-    s.pendingMove = null; s.lastAttack = null;
+    s.pendingMove = null; s.lastAttack = null; s.fortifyCount = 0;
     if (p.barb) {
       const mine = this.owned(p.idx);
       s.reinforcements = mine.length ? 1 + Math.floor(s.round / 2) + Math.floor(mine.length / 3) : 0;
@@ -232,20 +274,36 @@ export class Game {
   }
   targets(from) { return this.adj(from).filter(to => this.canAttack(from, to)); }
 
+  // wirksame Mauerstufe eines Gebiets gegen einen Angreifer
+  wallOf(id, attacker = this.cur()) {
+    const base = (this.s.walls && this.s.walls[id]) || 0;
+    if (!base) return 0;
+    const dm = this.s.players[this.s.owner[id]]?.mods || {};
+    return Math.max(0, base + (dm.wallBonus || 0) - ((attacker.mods && attacker.mods.siege) || 0));
+  }
   // ein Würfelwurf. Gibt Ergebnis zurück
   roll(from, to, attDice = 3) {
     const s = this.s;
     if (!this.canAttack(from, to)) return null;
+    const att0 = this.cur(), def0 = s.players[s.owner[to]];
+    const am = att0.mods || {}, dm = def0.mods || {};
     const a = Math.min(attDice, 3, s.troops[from] - 1);
-    const d = Math.min(2, s.troops[to]);
-    const ra = rollDice(a), rd = rollDice(d);
+    // Schildwall: Verteidiger mit 3 Würfeln, wenn er mindestens 4 Truppen hat
+    const d = Math.min(dm.shieldwall && s.troops[to] >= 4 ? 3 : 2, s.troops[to]);
+    const ra = rollMod(a, am.atkReroll || 0), rd = rollMod(d, dm.defReroll || 0);
+    // Mauern: höchster Verteidigungswurf + Mauerstufe, Belagerungsgerät hebt Stufen auf
+    const wall = this.wallOf(to, att0);
+    if (wall > 0 && rd.length) rd[0] += wall;
+    // Sturmangriff: höchster Angriffswurf +1 (nur erster Wurf auf ein Gebiet in diesem Zug)
+    let charge = 0;
+    if (am.charge && (!s.chargeUsed || !s.chargeUsed[to])) { charge = 1; ra[0] += 1; (s.chargeUsed ||= {})[to] = true; }
     let la = 0, ld = 0;
     for (let i = 0; i < Math.min(a, d); i++) { if (ra[i] > rd[i]) ld++; else la++; }
     s.troops[from] -= la; s.troops[to] -= ld;
     const att = this.cur(), def = s.players[s.owner[to]];
     att.stats.diceWon += ld; def.stats.diceWon += la;
     att.stats.lost += la; def.stats.lost += ld;
-    const res = { from, to, ra, rd, la, ld, conquered: false, eliminated: null, dice: a };
+    const res = { from, to, ra, rd, la, ld, conquered: false, eliminated: null, dice: a, wall, charge };
     if (s.troops[to] <= 0) this.conquer(from, to, a, res);
     s.lastAttack = res;
     return res;
@@ -306,11 +364,16 @@ export class Game {
     while (st.length) for (const n of this.adj(st.pop())) if (!seen.has(n) && s.owner[n] === pi) { seen.add(n); st.push(n); }
     seen.delete(from); return [...seen];
   }
+  // wie viele Verlegungen pro Zug erlaubt sind (Standard: beliebig viele)
+  fortifyLimit() { const v = this.s.settings.fortifyMoves; return v === undefined || v === null || v === 'beliebig' ? Infinity : +v; }
+  fortifyLeft() { return this.fortifyLimit() - (this.s.fortifyCount || 0); }
   fortify(from, to, n) {
     const s = this.s;
     if (s.phase !== 'fortify' || s.owner[from] !== s.turn || !this.reachable(from).includes(to)) return false;
+    if (this.fortifyLeft() <= 0) return false;
     n = Math.min(n, s.troops[from] - 1); if (n <= 0) return false;
     s.troops[from] -= n; s.troops[to] += n;
+    s.fortifyCount = (s.fortifyCount || 0) + 1;
     this.log(`${this.cur().name} verlegt ${n} nach ${this.T.get(to).name}.`);
     return true;
   }
@@ -319,16 +382,41 @@ export class Game {
     const s = this.s, p = this.cur();
     if (s.phase === 'over') return;
     if (p.conqueredThisTurn && !p.barb) this.drawCard(p);
-    s.pendingMove = null;
+    s.pendingMove = null; s.chargeUsed = null;
     // nächster lebender Spieler
     let i = s.turn;
     for (let k = 0; k < s.players.length; k++) {
       i = (i + 1) % s.players.length;
       if (s.players[i].alive) break;
     }
-    if (i <= s.turn) { s.round++; this.log(`Runde ${s.round} beginnt.`); }
+    if (i <= s.turn) {
+      s.round++; this.log(`Runde ${s.round} beginnt.`);
+      const q = s.conquest;
+      if (q && q.maxRounds && s.round > q.maxRounds) {
+        s.winner = q.defender; s.winReason = 'winter'; s.phase = 'over';
+        this.log('Der Winter bricht herein. Der Angreifer muss abziehen.');
+        return;
+      }
+    }
     s.turn = i;
     this.startTurn();
+  }
+
+  // Rückzug aus einer Eroberungsschlacht: überlebende Truppen ziehen ab
+  retreat() {
+    const s = this.s, q = s.conquest; if (!q || s.phase === 'over') return 0;
+    const left = this.owned(q.attacker).reduce((a, id) => a + s.troops[id], 0);
+    s.winner = q.defender; s.winReason = 'rueckzug'; s.phase = 'over'; s.retreatTroops = left;
+    this.log(`${s.players[q.attacker].name} zieht sich zurück.`);
+    return left;
+  }
+  // Fortschritt einer Eroberungsschlacht für die Anzeige
+  conquestStatus() {
+    const s = this.s, q = s.conquest; if (!q) return null;
+    const all = this.map.territories.length;
+    const held = this.owned(q.attacker).length;
+    const need = Math.ceil(all * q.need);
+    return { held, all, need, capital: q.capital, hasCapital: s.owner[q.capital] === q.attacker };
   }
 
   // ---------- Sieg ----------
@@ -374,16 +462,24 @@ export class Game {
   checkWin() {
     const s = this.s; if (s.phase === 'over') return;
     const alive = s.players.filter(p => p.alive && !p.barb);
-    let w = null;
-    if (alive.length === 1) w = alive[0];
+    let w = null, why = null;
+    if (alive.length === 1) { w = alive[0]; why = 'vernichtung'; }
     const p = this.cur();
+    const q = s.conquest;
+    if (q) {
+      const st = this.conquestStatus();
+      if (!s.players[q.attacker].alive) { w = s.players[q.defender]; why = 'abgewehrt'; }
+      else if (!s.players[q.defender].alive || (st.hasCapital && st.held >= st.need)) { w = s.players[q.attacker]; why = 'eroberung'; }
+      if (w) { s.winner = w.idx; s.winReason = why; s.phase = 'over'; this.log(`${w.name} entscheidet die Schlacht.`); }
+      return;
+    }
     if (!w && !p.barb && p.alive) {
-      if (s.settings.mode === 'missionen' && this.missionDone(p)) w = p;
+      if (s.settings.mode === 'missionen' && this.missionDone(p)) { w = p; why = 'mission'; }
       if (s.settings.mode === 'hauptstadt') {
         const caps = Object.values(s.capitals);
-        if (caps.length && caps.every(id => s.owner[id] === p.idx)) w = p;
+        if (caps.length && caps.every(id => s.owner[id] === p.idx)) { w = p; why = 'hauptstaedte'; }
       }
     }
-    if (w) { s.winner = w.idx; s.phase = 'over'; this.log(`${w.name} herrscht über die Welt.`); }
+    if (w) { s.winner = w.idx; s.winReason = why; s.phase = 'over'; this.log(`${w.name} herrscht über die Welt.`); }
   }
 }

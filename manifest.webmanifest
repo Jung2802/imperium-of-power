@@ -1,17 +1,26 @@
 {
+  "id": "./",
   "name": "Imperium of Power",
   "short_name": "Imperium",
-  "description": "Strategiespiel um die Herrschaft über die Welt. Offline gegen Bots.",
+  "description": "Strategiespiel um die Weltherrschaft: Führe Rom über Jahre gegen Germanen, Mongolen, Samurai und weitere Heere der Geschichte. Karriere mit Länderschlachten, Schmiede, Artefakten und Diplomatie. Kostenlos, offline, ohne Werbung.",
   "lang": "de",
+  "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
   "orientation": "landscape",
   "background_color": "#07090d",
   "theme_color": "#07090d",
+  "categories": ["games", "entertainment"],
   "icons": [
     { "src": "assets/img/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "assets/img/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "assets/img/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "assets/store/1-menu.webp", "sizes": "1280x720", "type": "image/webp", "form_factor": "wide", "label": "Hauptmenü von Imperium of Power" },
+    { "src": "assets/store/2-karriere.webp", "sizes": "1280x720", "type": "image/webp", "form_factor": "wide", "label": "Karriere: Rom auf der Weltkarte gegen zehn Reiche" },
+    { "src": "assets/store/4-schlacht.webp", "sizes": "1280x720", "type": "image/webp", "form_factor": "wide", "label": "Schnelles Spiel gegen Bots auf der Weltkarte" }
   ]
 }

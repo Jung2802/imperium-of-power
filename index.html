@@ -3,12 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Imperium of Power</title>
-<meta name="description" content="Strategiespiel um die Herrschaft über die Welt. Römer gegen die großen Heere der Geschichte, offline gegen Bots.">
+<title>Imperium of Power · Kostenloses Strategiespiel</title>
+<meta name="description" content="Kostenloses Strategiespiel im Browser und als App: Führe Rom über Jahre gegen die großen Heere der Geschichte. Weltkarte, Länderschlachten, Karriere, Bots. Offline, ohne Werbung, ohne Konto.">
+<link rel="canonical" href="https://imperium.freemansimeon.com/">
 <meta name="theme-color" content="#07090d">
-<meta property="og:title" content="Imperium of Power">
-<meta property="og:description" content="Rom gegen die großen Heere der Geschichte. Strategie auf der Weltkarte, offline gegen Bots.">
-<meta property="og:image" content="assets/img/legion.webp">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Imperium of Power">
+<meta property="og:locale" content="de_DE">
+<meta property="og:url" content="https://imperium.freemansimeon.com/">
+<meta property="og:title" content="Imperium of Power · Strategiespiel">
+<meta property="og:description" content="Führe Rom gegen die großen Heere der Geschichte. Kostenlos, offline, ohne Werbung. Im Browser spielen oder als App installieren.">
+<meta property="og:image" content="https://imperium.freemansimeon.com/assets/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Römischer Feldherr mit bronzener Maske, daneben der Schriftzug Imperium of Power">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"VideoGame","name":"Imperium of Power","url":"https://imperium.freemansimeon.com/","image":"https://imperium.freemansimeon.com/assets/img/og.jpg","description":"Strategiespiel um die Weltherrschaft: Rom gegen die großen Heere der Geschichte, mit Karriere, Länderschlachten und Bots. Kostenlos und offline spielbar.","genre":["Strategie","Rundenstrategie"],"gamePlatform":["Webbrowser","Android","iOS","Windows","macOS"],"applicationCategory":"Game","operatingSystem":"Any","inLanguage":"de","playMode":"SinglePlayer","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"CHF"},"author":{"@type":"Person","name":"Joschka Jung"}}
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -18,6 +30,7 @@
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <link rel="preload" href="assets/img/legion.webp" as="image">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/career.css">
 </head>
 <body>
 
@@ -47,13 +60,15 @@
     <h1 class="title title--xl" data-app-name>Imperium of Power</h1>
     <p class="lede">Führe Rom gegen die großen Heere der Geschichte. Erobere Gebiet um Gebiet, bis die Welt dir gehört.</p>
     <nav class="menu__nav">
-      <button class="btn btn--primary" id="btnContinue" hidden>Feldzug fortsetzen</button>
-      <button class="btn btn--primary" id="btnNew">Neuer Feldzug</button>
-      <button class="btn" id="btnRules">Spielregeln</button>
+      <button class="btn btn--primary" id="btnCareer">Karriere</button>
+      <button class="btn" id="btnContinue" hidden>Schnelles Spiel fortsetzen</button>
+      <button class="btn" id="btnNew">Schnelles Spiel</button>
+      <button class="btn btn--ghost" id="btnRules">Spielregeln</button>
     </nav>
     <div class="menu__foot">
       <button class="iconbtn" id="btnSound" aria-label="Ton an oder aus"></button>
       <span class="menu__note">Offline spielbar · keine Limits</span>
+      <span class="menu__legal"><a href="impressum.html">Impressum</a> · <a href="datenschutz.html">Datenschutz</a></span>
     </div>
   </div>
 </section>
@@ -73,8 +88,8 @@
       <h3 class="label">Spielart</h3>
       <div class="seg" id="modeChoice">
         <button data-v="klassisch">Weltherrschaft<small>Vernichte alle Gegner</small></button>
-        <button data-v="missionen">Geheimauftrag<small>Erfülle deinen Auftrag zuerst</small></button>
-        <button data-v="hauptstadt">Hauptstädte<small>Halte alle Hauptstädte</small></button>
+        <button data-v="missionen">Geheimauftrag<small>Endet, sobald ein Heer seinen Auftrag erfüllt</small></button>
+        <button data-v="hauptstadt">Hauptstädte<small>Endet, sobald ein Heer alle Hauptstädte hält</small></button>
       </div>
     </div>
     <div class="setup__group">
@@ -100,6 +115,7 @@
       <div class="rows">
         <div class="row"><span>Feldzugkarten</span><div class="seg seg--sm" id="cardsChoice"><button data-v="steigend">Steigend</button><button data-v="fest">Fest</button><button data-v="aus">Aus</button></div></div>
         <div class="row"><span>Truppen verlegen</span><div class="seg seg--sm" id="fortChoice"><button data-v="verbunden">Verbunden</button><button data-v="angrenzend">Angrenzend</button></div></div>
+        <div class="row"><span>Verlegungen pro Zug</span><div class="seg seg--sm" id="fortMovesChoice"><button data-v="1">Eine</button><button data-v="3">Drei</button><button data-v="beliebig">Beliebig</button></div></div>
         <div class="row"><span>Tempo der Gegner</span><div class="seg seg--sm" id="speedChoice"><button data-v="normal">Normal</button><button data-v="schnell">Schnell</button><button data-v="sofort">Sofort</button></div></div>
         <div class="row"><span>Schlacht-Intro</span><div class="seg seg--sm" id="introChoice"><button data-v="immer">Immer</button><button data-v="gross">Große</button><button data-v="aus">Aus</button></div></div>
       </div>
@@ -107,6 +123,42 @@
   </div>
   <footer class="setup__foot"><button class="btn btn--primary btn--wide" id="btnStart">In die Schlacht ziehen</button></footer>
 </section>
+
+<!-- Karriere: Start -->
+<section class="screen csetup" id="csetup" aria-label="Karriere">
+  <div class="csetup__img"><img src="assets/img/karriere.webp" alt="Römischer Feldherr über einer Kriegskarte der Welt" width="1600" height="900"></div>
+  <div class="smoke smoke--soft" aria-hidden="true"></div>
+  <header class="setup__head setup__head--clear">
+    <button class="iconbtn" data-back aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="1.8" fill="none"/></svg></button>
+    <h2 class="h2">Karriere</h2>
+  </header>
+  <div class="csetup__body">
+    <p class="eyebrow">Der Weg zur Weltherrschaft</p>
+    <h1 class="title">Vom Legaten zum Herrn der Welt</h1>
+    <p class="lede">Eine Kampagne über viele Jahre. Jedes Land ist eine eigene, lange Schlacht um seine Städte. Schmiede bessere Waffen, finde Artefakte, steige im Rang auf, schließe Pakte und erfülle die Aufträge des Senats.</p>
+    <div id="careerSlot"></div>
+    <div class="csetup__new" id="careerNew">
+      <h3 class="label">Dein Name</h3>
+      <div class="me me--slim"><img src="assets/img/kommandant-portrait.webp" alt="" width="44" height="44"><input id="cName" maxlength="18" value="Imperator" aria-label="Dein Name"></div>
+      <h3 class="label" style="margin-top:18px">Schwierigkeit</h3>
+      <div class="seg seg--col" id="cDiff"></div>
+      <button class="btn btn--primary btn--wide" id="cStart" style="margin-top:18px">Neue Karriere beginnen</button>
+    </div>
+  </div>
+</section>
+
+<!-- Ereignis / Bericht (Karriere) -->
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" hidden>
+  <div class="modal__card">
+    <div class="modal__img"><img id="modalImg" src="" alt=""></div>
+    <div class="modal__body">
+      <p class="eyebrow" id="modalEyebrow"></p>
+      <h2 class="title modal__title" id="modalTitle"></h2>
+      <div class="modal__text" id="modalText"></div>
+      <div class="modal__btns" id="modalBtns"></div>
+    </div>
+  </div>
+</div>
 
 <!-- Spielfeld -->
 <section class="screen game" id="game" aria-label="Spielfeld">
@@ -151,21 +203,25 @@
     <h3>Ablauf eines Zuges</h3>
     <p><b>1. Verstärken.</b> Du erhältst Truppen: ein Drittel deiner Gebiete (mindestens 3), dazu den Bonus jeder Region, die du vollständig hältst. Tippe auf eigene Gebiete, um sie zu platzieren.</p>
     <p><b>2. Angreifen.</b> Wähle ein eigenes Gebiet mit mindestens 2 Truppen und dann ein benachbartes Feindgebiet. Der Angreifer würfelt mit bis zu 3, der Verteidiger mit bis zu 2 Würfeln. Die höchsten Würfel werden verglichen, bei Gleichstand gewinnt der Verteidiger. <i>Blitz</i> würfelt automatisch bis zur Entscheidung.</p>
-    <p><b>3. Verlegen.</b> Einmal pro Zug darfst du Truppen zwischen eigenen Gebieten verschieben, danach endet dein Zug.</p>
+    <p><b>3. Verlegen.</b> Am Ende deines Zuges verschiebst du Truppen zwischen eigenen Gebieten, so oft du willst (einstellbar: eine, drei oder beliebig viele Verlegungen). Mit <i>Zug beenden</i> ist der Gegner dran.</p>
     <h3>Feldzugkarten</h3>
     <p>Wer in seinem Zug mindestens ein Gebiet erobert, erhält eine Karte: Legionär, Reiter oder Katapult, selten ein Adler als Joker. Drei gleiche oder drei verschiedene Karten tauschst du gegen Truppen. Bei <i>Steigend</i> wird jeder Tausch wertvoller (4, 6, 8, 10, 12, 15, dann +5). Gehört dir ein Gebiet auf einer eingelösten Karte, erhält es 2 Truppen extra. Ab 5 Karten musst du tauschen.</p>
     <h3>Spielarten</h3>
     <p><b>Weltherrschaft:</b> Vernichte alle Gegner. <b>Geheimauftrag:</b> Jeder Spieler hat ein geheimes Ziel, wer es zuerst erfüllt, gewinnt. <b>Hauptstädte:</b> Jeder beginnt mit einer Hauptstadt, wer alle hält, gewinnt.</p>
+    <h3>Karriere</h3>
+    <p>Auf der Weltkarte führst du Rom über viele Jahre, Jahreszeit für Jahreszeit. Jedes Land hat eine <b>Garnison</b>. Ein <b>Feldzug</b> gegen ein Nachbarland startet eine eigene <b>Länderschlacht</b> auf einer Karte mit echten Städten: Du landest mit deinem Heer auf Brückenköpfen und gewinnst, wenn du die <b>Hauptstadt</b> und mindestens die Hälfte der Städte hältst. Große Städte haben <b>Mauern</b> (der Verteidiger erhält einen Bonus auf seinen höchsten Würfel), Belagerungsgerät hebt sie auf. Kommt der Winter, bevor du gewinnst, muss dein Heer abziehen. Du kannst auch jederzeit den Rückzug befehlen.</p>
+    <p><b>Gold</b> bekommst du aus Steuern und Beute. Damit hebst du Legionen aus, baust Kasernen, Festungen, Märkte und Tempel und lässt in der <b>Schmiede</b> Waffen, Rüstung, Belagerungsgerät, Reiterei und Feldzeichen verbessern. <b>Ruhm</b> lässt dich im Rang aufsteigen, jeder Rang bringt einen Talentpunkt. <b>Artefakte</b> findest du nach Siegen, bei Händlern und in Gräbern. Eroberte Länder sind unruhig: zu viel <b>Unruhe</b> führt zum Aufstand. Mit <b>Diplomatie</b> schließt du Pakte, forderst Tribut oder machst Geschenke. Ziel ist die ganze Welt.</p>
     <h3>Sonderregeln</h3>
     <p><b>Nebel des Krieges:</b> Gegnerische Truppen siehst du nur an deinen Grenzen. <b>Sperrgebiete:</b> Einige Gebiete sind unpassierbar. <b>Geheimpfade:</b> Gleich nummerierte Runen-Tore gelten als benachbart. <b>Barbarenhorden:</b> Neutrale Horden wachsen jede Runde und greifen ihre Nachbarn an.</p>
     <h3>Karten</h3>
     <p><b>Die Welt:</b> 42 Gebiete auf 6 Kontinenten. <b>Orbis Terrarum:</b> die Alte Welt mit Europa, Afrika und Asien in 47 antiken Gebieten und 8 Regionen. Amerika und Ozeanien gibt es dort noch nicht.</p>
     <h3>Datenschutz</h3>
-    <p>Das Spiel läuft komplett auf deinem Gerät. Es gibt kein Konto, keine Werbung, kein Tracking und keine Cookies. Spielstand und Einstellungen liegen nur im Speicher deines Browsers. Schriften und Bilder sind Teil der App und werden von keinem fremden Server geladen. Der Webserver, über den du die App installierst, kann technisch bedingt deine IP-Adresse kurz protokollieren.</p>
+    <p>Das Spiel läuft komplett auf deinem Gerät. Es gibt kein Konto, keine Werbung, kein Tracking und keine Cookies. Spielstand und Einstellungen liegen nur im Speicher deines Browsers. Schriften und Bilder sind Teil der App und werden von keinem fremden Server geladen. Der Webserver, über den du die App installierst, kann technisch bedingt deine IP-Adresse kurz protokollieren. Ausführlich: <a href="datenschutz.html">Datenschutzerklärung</a> · <a href="impressum.html">Impressum</a>.</p>
     <p class="rules__credit">Kartendaten: Natural Earth (gemeinfrei). Schriften: Cinzel, Inter (SIL Open Font License).</p>
   </div>
 </section>
 
 <script type="module" src="js/ui.js"></script>
+<script type="module" src="js/career-ui.js"></script>
 </body>
 </html>

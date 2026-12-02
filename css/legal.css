@@ -1,0 +1,17 @@
+@font-face { font-family: Cinzel; src: url(../assets/fonts/cinzel-latin-600-normal.woff2) format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: Inter; src: url(../assets/fonts/inter-latin-400-normal.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: Inter; src: url(../assets/fonts/inter-latin-600-normal.woff2) format('woff2'); font-weight: 600; font-display: swap; }
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #07090d; color: #e8e1d1; font: 16px/1.65 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 720px; margin: 0 auto; padding: max(40px, env(safe-area-inset-top)) 24px 80px; }
+a { color: #d8b56a; text-underline-offset: 3px; }
+.back { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: #a39d90; text-decoration: none; }
+.back:hover { color: #e8e1d1; }
+h1 { font: 600 clamp(30px, 6vw, 42px)/1.15 Cinzel, serif; letter-spacing: .02em; margin: 28px 0 8px; }
+h2 { font: 600 19px/1.3 Cinzel, serif; letter-spacing: .03em; margin: 40px 0 10px; padding-top: 22px; border-top: 1px solid rgba(232, 225, 209, .12); }
+p, li { color: #c9c2b3; margin: 0 0 12px; }
+ul { padding-left: 20px; }
+address { font-style: normal; color: #e8e1d1; }
+.meta { color: #7d786d; font-size: 13px; }
+footer { margin-top: 56px; display: flex; gap: 20px; font-size: 14px; }

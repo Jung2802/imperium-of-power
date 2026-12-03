@@ -140,22 +140,107 @@ export const equippedFx = C => {
   return out;
 };
 export const slots = C => 3 + talent(C, 'sammler');
-const factionTroops = (C, f) => owned(C, f).reduce((a, id) => a + C.garrison[id], 0);
+// Besatzungen: ein Reich hält einzelne Städte in einem fremden Land
+export const occTroops = o => o ? Object.values(o.cities).reduce((a, b) => a + b, 0) : 0;
+export const occOf = (C, f) => Object.entries(C.occ || {}).filter(([, o]) => o.by === f).map(([id]) => id);
+const factionTroops = (C, f) => owned(C, f).reduce((a, id) => a + C.garrison[id], 0) + occOf(C, f).reduce((a, id) => a + occTroops(C.occ[id]), 0);
 export const strength = factionTroops;
+
+// ---------- Schätze: Gold liegt in den Ländern ----------
+// C.gold ist die Summe, C.vault verteilt sie auf Roms Länder. Einnahmen landen in der Hauptkasse (C.depot).
+export const vaultOf = (C, id) => Math.round(C.vault?.[id] || 0);
+function takeVault(C, n, first) {
+  const order = [first, C.depot, ...Object.keys(C.vault).sort((a, b) => C.vault[b] - C.vault[a])];
+  for (const id of order) {
+    if (n <= 0) break; if (!id || !C.vault[id]) continue;
+    const d = Math.min(n, C.vault[id]); C.vault[id] -= d; n -= d;
+    if (C.vault[id] <= 0) delete C.vault[id];
+  }
+}
+export function syncVault(C) {
+  if (!C.vault) return;
+  // Gold in Ländern, die nicht mehr Rom gehören, ist verloren
+  for (const id of Object.keys(C.vault)) if (C.owner[id] !== 'rom') { C.gold -= C.vault[id]; delete C.vault[id]; }
+  if (C.owner[C.depot] !== 'rom') C.depot = owned(C).sort((a, b) => C.garrison[b] - C.garrison[a])[0] || C.depot;
+  C.gold = Math.max(0, Math.round(C.gold));
+  for (const id of Object.keys(C.vault)) C.vault[id] = Math.round(C.vault[id]);
+  const diff = C.gold - Object.values(C.vault).reduce((a, b) => a + b, 0);
+  if (diff > 0 && C.owner[C.depot] === 'rom') C.vault[C.depot] = (C.vault[C.depot] || 0) + diff;
+  else if (diff < 0) takeVault(C, -diff, C.depot);
+}
+// Ausgaben: zuerst aus dem Land, in dem gebaut oder ausgehoben wird, dann aus der Hauptkasse
+export function spend(C, n, at) { syncVault(C); n = Math.round(n); C.gold -= n; takeVault(C, n, at); }
+export function deposit(C, n, at) { syncVault(C); n = Math.round(n); if (n <= 0) return; C.gold += n; const to = C.owner[at] === 'rom' ? at : C.depot; if (C.owner[to] === 'rom') C.vault[to] = (C.vault[to] || 0) + n; }
+export function loseVault(C, id) { syncVault(C); const v = C.vault[id] || 0; delete C.vault[id]; C.gold -= v; return v; }
+export function moveVault(C, from, to, n) {
+  syncVault(C); n = Math.min(Math.round(n), C.vault[from] || 0);
+  if (n <= 0 || C.owner[to] !== 'rom') return false;
+  C.vault[from] -= n; if (!C.vault[from]) delete C.vault[from]; C.vault[to] = (C.vault[to] || 0) + n; return true;
+}
+// Alles neu verteilen: 'kasse' (alles in die Hauptkasse), 'gleich' (gleichmäßig), 'truppen' (nach Truppenstärke)
+export function distributeVault(C, how) {
+  syncVault(C); const ids = owned(C); if (!ids.length) return;
+  const w = id => how === 'kasse' ? (id === C.depot ? 1 : 0) : how === 'truppen' ? C.garrison[id] : 1;
+  const W = ids.reduce((a, id) => a + w(id), 0) || 1;
+  C.vault = {}; let rest = C.gold;
+  for (const id of ids) { const n = Math.floor(C.gold * w(id) / W); if (n) C.vault[id] = n; rest -= n; }
+  if (rest) C.vault[C.depot] = (C.vault[C.depot] || 0) + rest;
+}
+// Beute in fremden Ländern: wächst nach Plünderungen langsam nach
+export const lootFull = (C, id) => { const f = C.owner[id]; const cap = f !== 'frei' && f !== 'rom' && C.factions[f]?.capital === id; return Math.round((wealth(id) * 9 + 30) * (cap ? 1.6 : 1)); };
+export const lootLeft = (C, id) => Math.max(0, Math.round(C.loot?.[id] ?? lootFull(C, id)));
+// Aufstellung in eigenen Ländern, wenn sie angegriffen werden
+export const DEPLOY = {
+  verteilt: { name: 'Verteilt', text: 'Truppen und Schatz über alle Städte, Schwerpunkt Hauptstadt und Grenze.' },
+  zentral: { name: 'Festung', text: 'Schatz und 60 % der Truppen in der Hauptstadt. Sie ist kaum zu knacken, die übrigen Städte fallen schnell.' },
+  grenze: { name: 'Grenze', text: 'Truppen an die Grenze zum Angreifer, der Schatz bleibt in der Hauptstadt.' },
+};
+// Truppen kehren in ein eigenes Nachbarland zurück (oder gehen verloren, wenn keins da ist)
+export function returnHome(C, f, X, from, n) {
+  if (n <= 0) return null;
+  let to = from && from !== X && C.owner[from] === f ? from : null;
+  if (!to) to = adjW(X).filter(id => C.owner[id] === f).sort((a, b) => C.garrison[b] - C.garrison[a])[0] || null;
+  if (to) C.garrison[to] += n;
+  return to;
+}
+// Besatzung räumen: Truppen ziehen in ein eigenes Nachbarland
+export function withdrawOcc(C, X, factor = 1) {
+  const o = C.occ[X]; if (!o) return null;
+  const to = returnHome(C, o.by, X, null, Math.round(occTroops(o) * factor));
+  delete C.occ[X]; return to;
+}
+// Land per Vertrag übergeben
+export function cedeLand(C, X, to) {
+  const from = C.owner[X]; if (from === to) return;
+  const o = C.occ[X], n = o && o.by === to ? occTroops(o) : 0;
+  returnHome(C, from, X, null, C.garrison[X]);
+  if (from === 'rom') { syncVault(C); const v = C.vault[X] || 0; if (v) { delete C.vault[X]; C.vault[C.depot] = (C.vault[C.depot] || 0) + v; } delete C.unrest[X]; delete C.deploy[X]; }
+  C.owner[X] = to; C.garrison[X] = Math.max(3, n); delete C.occ[X]; C.buildings[X] = {};
+  if (to === 'rom') { C.unrest[X] = 40; delete C.loot[X]; }
+  syncVault(C);
+}
 export const alive = (C, f) => owned(C, f).length > 0;
+// Andere Reiche haben keine Kasse: was sie zahlen, fehlt ihnen als Krieger (10 Gold je Mann, wie umgekehrt)
+export function aiPay(C, f, gold) {
+  let n = Math.round(gold / 10);
+  for (const id of owned(C, f).sort((a, b) => C.garrison[b] - C.garrison[a])) { if (n <= 0) break; const d = Math.min(n, C.garrison[id] - 2); if (d > 0) { C.garrison[id] -= d; n -= d; } }
+}
 export const tech = (C, f) => f === 'frei' ? 0 : Math.min(3, Math.floor(seasonIndex(C) / DIFF[C.diff].tech) + (C.factions[f]?.techBonus || 0));
 export const relText = v => v >= 50 ? 'Verbündet' : v >= 15 ? 'Freundlich' : v > -15 ? 'Neutral' : v > -50 ? 'Feindselig' : 'Todfeind';
 export const hasPact = (C, f) => (C.factions[f]?.pact || 0) > seasonIndex(C);
 function annal(C, text, kind = 'info') { C.annals.push({ y: C.year, s: C.season, text, kind }); if (C.annals.length > 400) C.annals.shift(); }
+export const note = annal;
+export const neighbors = adjW;
 
 // ---------- Neue Karriere ----------
 export function newCareer({ name = 'Imperator', diff = 'konsul' }) {
   const D = DIFF[diff];
   const C = {
-    v: 1, name, diff, year: 1, season: 0, gold: D.gold, ruhm: 0, level: 1, points: 1,
+    v: 2, name, diff, year: 1, season: 0, gold: D.gold, ruhm: 0, level: 1, points: 1,
     talents: {}, forge: { waffen: 0, ruestung: 0, belagerung: 0, reiterei: 0, feldzeichen: 0 },
     artifacts: ['helm'], equipped: ['helm'],
     owner: {}, garrison: {}, buildings: {}, unrest: {},
+    occ: {}, vault: { suedeuropa: D.gold }, depot: 'suedeuropa', deploy: {}, loot: {},
     factions: {}, quests: [], annals: [], queue: [], buffs: {},
     campaignsLeft: 1, marches: 3, battle: null, over: null,
     stats: { battles: 0, won: 0, lost: 0, cities: 0, gold: 0, conquered: 0, defended: 0, artifacts: 1, history: [] },
@@ -174,6 +259,14 @@ export function newCareer({ name = 'Imperator', diff = 'konsul' }) {
   annal(C, `${name} übernimmt den Befehl über die Legionen Roms.`, 'gold');
   newQuest(C);
   recordHistory(C);
+  return C;
+}
+// ältere Spielstände auf den neuen Stand bringen
+export function migrate(C) {
+  if (!C) return C;
+  C.occ ||= {}; C.deploy ||= {}; C.loot ||= {};
+  if (!C.vault) { C.depot = C.owner.suedeuropa === 'rom' ? 'suedeuropa' : owned(C)[0]; C.vault = C.depot ? { [C.depot]: C.gold } : {}; }
+  C.v = 2; syncVault(C);
   return C;
 }
 
@@ -215,130 +308,259 @@ export async function prepareMap(target) {
 }
 
 // ---------- Schlacht vorbereiten ----------
-// side: 'angriff' (Rom greift an) oder 'verteidigung' (KI greift Rom an)
-export async function setupBattle(C, { target, from, army, attacker, defender, human = true }) {
+// Drei Arten: 'eroberung' (Angriff auf ein Land), 'fortsetzen' (der Besatzer greift weiter an),
+// 'befreiung' (der Landesherr will Besatzer vertreiben). Besetzte Städte stehen schon fest.
+export async function setupBattle(C, { target, from, army = 0, attacker, defender, human = true }) {
   const map = await prepareMap(target);
   const ids = map.territories.map(t => t.id);
   const Tm = new Map(map.territories.map(t => [t.id, t]));
-  let entry = (map.entry && map.entry[from]) || [];
-  entry = entry.filter(id => Tm.has(id));
-  if (!entry.length) entry = [ids[rnd(ids.length)]];
   const capital = (map.territories.find(t => t.capital) || map.territories[0]).id;
-  if (entry.includes(capital) && entry.length > 1) entry = entry.filter(id => id !== capital);
-  if (entry.includes(capital)) entry = [map.territories.find(t => t.id !== capital && t.adj.length).id];
-
-  const atkIsRome = attacker === 'rom';
-  const pct = atkIsRome ? armyPct(C) : 0;
-  let A = Math.round(army * (1 + pct / 100));
-  if (isWinter(C) && atkIsRome && !talent(C, 'winter')) A = Math.round(A * .9);
-  A = Math.max(entry.length + 1, A);
-
-  // Verteidiger: Garnison plus Miliz der Städte, Schwerpunkt Hauptstadt und Grenzen zum Angreifer
-  const G = C.garrison[target];
+  const lo = C.owner[target];
+  const occ = C.occ?.[target] && C.occ[target].by !== lo ? C.occ[target] : null;
+  const kind = occ && occ.by === attacker ? 'fortsetzen' : occ && occ.by === defender ? 'befreiung' : 'eroberung';
+  const occIds = kind !== 'eroberung' ? Object.keys(occ.cities).filter(id => Tm.has(id)) : [];
+  const loSide = lo === attacker ? 0 : 1;
   const owner = {}, troops = {};
-  for (const id of ids) { owner[id] = 1; troops[id] = 1; }
-  for (const id of entry) { owner[id] = 0; troops[id] = 1; }
-  const dist = {}; const q = [...entry]; entry.forEach(id => dist[id] = 0);
-  while (q.length) { const c = q.shift(); for (const n of Tm.get(c).adj) if (dist[n] === undefined) { dist[n] = dist[c] + 1; q.push(n); } }
-  const def = ids.filter(id => owner[id] === 1);
-  for (const id of def) { const t = Tm.get(id); if (t.val >= 3) troops[id] += 1; if (id === capital) troops[id] += 2; }
-  const weight = id => (Tm.get(id).val || 1) + (id === capital ? 4 : 0) + Math.max(0, 3 - (dist[id] ?? 4));
-  const W = def.reduce((a, id) => a + weight(id), 0);
-  let pool = G;
-  for (const id of def) { const n = Math.floor(G * weight(id) / W); troops[id] += n; pool -= n; }
-  while (pool-- > 0) troops[def[rnd(def.length)]]++;
+  for (const id of ids) { owner[id] = loSide; troops[id] = 0; }
+  for (const id of occIds) { owner[id] = 1 - loSide; troops[id] = Math.max(1, occ.cities[id]); }
 
-  // Mauern: Karte + Festung des Verteidigers (falls Rom verteidigt)
+  // neues Heer aus dem Nachbarland: Brückenköpfe, solange der Angreifer im Land noch nichts hält
+  let entry = [];
+  if (!ids.some(id => owner[id] === 0)) {
+    entry = ((map.entry && map.entry[from]) || []).filter(id => Tm.has(id));
+    if (!entry.length) entry = [ids[rnd(ids.length)]];
+    if (entry.includes(capital) && entry.length > 1) entry = entry.filter(id => id !== capital);
+    if (entry.includes(capital)) entry = [map.territories.find(t => t.id !== capital && t.adj.length).id];
+    for (const id of entry) { owner[id] = 0; troops[id] = 1; }
+  }
+  const atkIsRome = attacker === 'rom';
+  let A = 0;
+  if (army > 0) {
+    A = Math.round(army * (1 + (atkIsRome ? armyPct(C) : 0) / 100));
+    if (isWinter(C) && atkIsRome && !talent(C, 'winter')) A = Math.round(A * .9);
+  }
+  if (entry.length) A = Math.max(entry.length + 1, A);
+
+  // Truppen des Landesherrn: Miliz in jeder Stadt plus Garnison nach Aufstellung
+  const loCities = ids.filter(id => owner[id] === loSide);
+  const src = ids.filter(id => owner[id] !== loSide);
+  const dist = {}; const q = [...src]; src.forEach(id => dist[id] = 0);
+  while (q.length) { const c = q.shift(); for (const n of Tm.get(c).adj) if (dist[n] === undefined) { dist[n] = dist[c] + 1; q.push(n); } }
+  for (const id of loCities) { troops[id] = 1; const t = Tm.get(id); if (t.val >= 3) troops[id] += 1; if (id === capital) troops[id] += 2; }
+  const dep = lo === 'rom' ? (C.deploy?.[target] || 'verteilt') : 'verteilt';
+  const weight = id => {
+    const t = Tm.get(id), d = dist[id] ?? 4, v = t.val || 1;
+    if (dep === 'grenze') return v * .5 + (id === capital ? 1 : 0) + Math.max(0, 4 - d) * 2.5;
+    return v + (id === capital ? 4 : 0) + Math.max(0, 3 - d);
+  };
+  const G = C.garrison[target];
+  let pool = G;
+  if (dep === 'zentral' && loCities.includes(capital)) { const c = Math.round(G * .6); troops[capital] += c; pool -= c; }
+  const W = loCities.reduce((a, id) => a + weight(id), 0) || 1;
+  let rest = pool;
+  for (const id of loCities) { const n = Math.floor(pool * weight(id) / W); troops[id] += n; rest -= n; }
+  while (rest-- > 0 && loCities.length) troops[loCities[rnd(loCities.length)]]++;
+
+  // Mauern: Karte + Festung bzw. Technik des Landesherrn (nur in seinen Städten)
   const walls = {};
-  const fest = defender === 'rom' ? (C.buildings[target]?.festung || 0) : (tech(C, defender) >= 2 ? 1 : 0) * (defender === 'frei' ? 0 : 1);
-  for (const t of map.territories) { const w = Math.min(MAX_WALL, (t.walls || 0) + (t.val >= 2 || t.capital ? fest : 0)); if (w) walls[t.id] = w; }
+  const fest = lo === 'rom' ? (C.buildings[target]?.festung || 0) : (lo !== 'frei' && tech(C, lo) >= 2 ? 1 : 0);
+  for (const t of map.territories) { const own = owner[t.id] === loSide; const w = Math.min(MAX_WALL, (t.walls || 0) + (own && (t.val >= 2 || t.capital) ? fest : 0)); if (w) walls[t.id] = w; }
+
+  // Schätze in den Städten des Landesherrn: wer eine Stadt erobert, nimmt ihren Schatz mit
+  const treasure = {};
+  const tot = lo === 'rom' ? vaultOf(C, target) : lootLeft(C, target);
+  if (tot > 0 && loCities.length) {
+    if (lo === 'rom' && dep !== 'verteilt' && loCities.includes(capital)) treasure[capital] = tot;
+    else {
+      const w = id => (Tm.get(id).val || 1) + (id === capital ? 3 : 0);
+      const Wt = loCities.reduce((a, id) => a + w(id), 0); let r = tot;
+      for (const id of loCities) { const n = Math.floor(tot * w(id) / Wt); if (n) treasure[id] = n; r -= n; }
+      if (r > 0) { const c = loCities.includes(capital) ? capital : loCities[0]; treasure[c] = (treasure[c] || 0) + r; }
+    }
+  }
 
   const D = DIFF[C.diff];
-  const romeP = (side) => ({ name: C.name, faction: 'rom', human, bot: human ? undefined : 'mittel', mods: romeMods(C, side === 'def'), startCards: side === 'att' ? startCards(C) : 0 });
-  const aiP = (f, side) => ({ name: f === 'frei' ? `Freie Stämme` : factionName(f), faction: f === 'frei' ? 'barbaren' : f, bot: f === 'frei' ? 'mittel' : D.ai, persona: PERSONA[f], mods: aiMods(C, f, side === 'def') });
-  const players = [atkIsRome ? romeP('att') : aiP(attacker, 'att'), defender === 'rom' ? romeP('def') : aiP(defender, 'def')];
-  const g = Game.createBattle({
-    mapId: map.id, players, owner, troops, walls, first: 0,
-    settings: { mode: 'eroberung', cards: 'steigend', fortify: 'verbunden', mods: { fog: false }, minIncome: 2 },
-    conquest: { attacker: 0, defender: 1, capital, need: .5, maxRounds: maxRounds(C) },
-  });
-  g.s.reinforcements += A - entry.length;   // das Invasionsheer wird zu Beginn auf die Brückenköpfe gesetzt
-  const D0 = def.reduce((a, id) => a + troops[id], 0);
-  g.s.career = { target, from, army, A, attacker, defender, entry, capital, G, D0 };
+  const mk = (f, pi) => f === 'rom'
+    ? { name: C.name, faction: 'rom', human, bot: human ? undefined : 'mittel', mods: romeMods(C, pi === 1), startCards: pi === 0 ? startCards(C) : 0 }
+    : { name: f === 'frei' ? 'Freie Stämme' : factionName(f), faction: f === 'frei' ? 'barbaren' : f, bot: f === 'frei' ? 'mittel' : D.ai, persona: PERSONA[f], mods: aiMods(C, f, pi === 1) };
+  const players = [mk(attacker, 0), mk(defender, 1)];
+  const occCap = occIds.slice().sort((a, b) => troops[b] - troops[a])[0];
+  const conquest = kind === 'befreiung'
+    ? { attacker: 0, defender: 1, capital: occCap, need: 1, maxRounds: maxRounds(C) }
+    : { attacker: 0, defender: 1, capital, need: .5, maxRounds: maxRounds(C) };
+  const g = Game.createBattle({ mapId: map.id, players, owner, troops, walls, first: 0,
+    settings: { mode: 'eroberung', cards: 'steigend', fortify: 'verbunden', mods: { fog: false }, minIncome: 2 }, conquest });
+  if (A > entry.length) g.s.reinforcements += A - entry.length;   // das neue Heer wird zu Beginn gesetzt
+  const sumSide = pi => ids.filter(id => owner[id] === pi).reduce((a, id) => a + troops[id], 0);
+  const occN = occTroops(occ);
+  // Weltstärken, die in die Schlacht gehen: danach kehrt höchstens so viel zurück (Milizen und Nachschub bleiben im Land)
+  const atkWorld = A + (kind === 'fortsetzen' ? occN : kind === 'befreiung' ? G : 0);
+  const defWorld = kind === 'befreiung' ? occN : G;
+  g.s.treasure = treasure; g.s.booty = [0, 0];
+  g.s.career = { target, from, army, A: Math.max(1, atkWorld), G: defWorld, D0: sumSide(1), attacker, defender, entry, capital, landOwner: lo, kind,
+    vals: Object.fromEntries(map.territories.map(t => [t.id, t.val || 1])), occBy: occ?.by || null };
   return g;
 }
 export const factionName = f => ({ rom: 'Rom', germanen: 'Germanen', karthago: 'Karthago', sparta: 'Sparta', mongolen: 'Mongolen', ritter: 'Kreuzritter', samurai: 'Samurai', azteken: 'Azteken', inka: 'Inka', frei: 'Freie Stämme' }[f] || f);
 
 // ---------- Feldzug starten / abschließen ----------
 export function canCampaign(C, from, target) {
-  if (C.owner[from] !== 'rom' || C.owner[target] === 'rom') return 'Kein gültiges Ziel.';
-  if (!adjW(from).includes(target)) return 'Das Ziel grenzt nicht an dieses Land.';
+  const occ = C.occ[target], own = C.owner[target] === 'rom';
+  const expel = own && occ && occ.by !== 'rom';
+  if (own && !expel) return 'Kein gültiges Ziel.';
+  if (!own && occ && occ.by !== 'rom') return `Dort kämpfen schon die ${factionName(occ.by)}.`;
   if (C.campaignsLeft <= 0) return 'In dieser Jahreszeit ist kein Feldzug mehr möglich.';
+  if (from === target) {
+    if (expel) return C.garrison[target] >= 3 ? null : 'Zu wenige Legionäre im Land.';
+    if (occ && occ.by === 'rom') return occTroops(occ) >= 3 ? null : 'Die Besatzung ist zu schwach.';
+    return 'Kein gültiges Ziel.';
+  }
+  if (C.owner[from] !== 'rom') return 'Kein gültiges Ziel.';
+  if (!adjW(from).includes(target)) return 'Das Ziel grenzt nicht an dieses Land.';
   if (C.garrison[from] < 6) return 'Für einen Feldzug braucht das Land mindestens 6 Truppen.';
   return null;
 }
 export function beginCampaign(C, from, target, army) {
-  army = clamp(Math.floor(army), 4, C.garrison[from] - 2);
-  C.garrison[from] -= army; C.campaignsLeft--;
-  const f = C.owner[target];
-  if (f !== 'frei' && hasPact(C, f)) { breakPact(C, f); }
+  army = from === target ? 0 : clamp(Math.floor(army), 4, C.garrison[from] - 2);
+  if (army) C.garrison[from] -= army;
+  C.campaignsLeft--;
+  const occ = C.occ[target];
+  const f = C.owner[target] === 'rom' ? occ.by : C.owner[target];
+  if (f !== 'frei' && hasPact(C, f)) breakPact(C, f);
   return { from, target, army, attacker: 'rom', defender: f };
 }
 
 // Ergebnis einer Schlacht in die Kampagne übernehmen. Gibt einen Bericht zurück.
-export function applyBattle(C, s, { auto = false } = {}) {
-  const k = s.career; const att = k.attacker, def = k.defender;
-  const sum = pi => Object.keys(s.owner).filter(id => s.owner[id] === pi).reduce((a, id) => a + s.troops[id], 0);
-  const attWon = s.winner === 0;
-  // Nur das eigentliche Heer bzw. die Garnison kehrt in die Weltkarte zurück, nicht Milizen und Nachschub der Schlacht
-  const D0 = k.D0 || Math.max(1, k.G);
-  const attLeft = () => Math.min(sum(0), k.A);
-  const defLeft = () => Math.max(1, Math.round(k.G * Math.min(1, sum(1) / D0)));
-  const all = Object.keys(s.owner).length;
-  const romeSide = att === 'rom' ? 0 : 1;
-  const romeCities = Object.keys(s.owner).filter(id => s.owner[id] === romeSide).length;
-  const rep = { target: k.target, attWon, attacker: att, defender: def, reason: s.winReason, rounds: s.round, gold: 0, ruhm: 0, artifact: null, levelUp: 0, auto, lostA: 0 };
+// outcome (optional): 'hold' (Stellungen bleiben), 'withdraw' (der Besatzer zieht geordnet ab), 'flee' (Rückzug)
+export function applyBattle(C, s, { auto = false, outcome = null } = {}) {
+  syncVault(C);
+  const k = s.career, T = k.target, lo = k.landOwner ?? k.defender;
+  const fac = [k.attacker, k.defender], loSide = fac[0] === lo ? 0 : 1, ocSide = 1 - loSide;
+  const ids = Object.keys(s.owner);
+  const mine = pi => ids.filter(id => s.owner[id] === pi);
+  const sum = pi => mine(pi).reduce((a, id) => a + s.troops[id], 0);
+  const reason = s.winReason, booty = s.booty || [0, 0];
+  let how = outcome;
+  if (!how) {
+    if (reason === 'eroberung' || reason === 'vernichtung') how = 'conquer';
+    else if (reason === 'abgewehrt') how = 'wiped';
+    else if (reason === 'rueckzug') how = fac[0] === lo ? 'hold' : 'flee';
+    else if (reason === 'halten') how = 'hold';
+    else how = fac[0] === lo || mine(0).length >= 2 ? 'hold' : 'withdraw';   // Winter: wer mindestens zwei Städte hält, bleibt
+  }
+  const attN = how === 'wiped' ? 0 : Math.min(sum(0), k.A);
+  const defN = sum(1) > 0 ? Math.max(1, Math.round(k.G * Math.min(1, sum(1) / Math.max(1, k.D0)))) : 0;
+  const side = Object.fromEntries(ids.map(id => [id, s.owner[id]]));
+  if (how === 'conquer') for (const id of ids) side[id] = 0;
+  let home = null;
+  if (how === 'flee' || how === 'withdraw') {
+    for (const id of ids) if (side[id] === ocSide) side[id] = loSide;
+    home = { f: fac[ocSide], n: Math.round((ocSide === 0 ? attN : defN) * (how === 'flee' ? .75 : 1)) };
+  }
+  const loN = loSide === 0 ? attN : defN, ocN = ocSide === 0 ? attN : defN;
+  const loC = ids.filter(id => side[id] === loSide), ocC = ids.filter(id => side[id] === ocSide);
+  const vals = k.vals || {}, vTot = ids.reduce((a, id) => a + (vals[id] || 1), 0);
+  const spread = (total, cs) => { const t = Math.max(total, cs.length); const w = cs.reduce((a, id) => a + Math.max(1, s.troops[id]), 0); const out = {}; let r = t;
+    for (const id of cs) { out[id] = Math.max(1, Math.floor(t * Math.max(1, s.troops[id]) / w)); r -= out[id]; } if (r > 0) out[cs[0]] += r; return out; };
+  const newOwner = loC.length ? lo : fac[ocSide];
+  const rep = { target: T, romeAtt: k.attacker === 'rom', attacker: k.attacker, defender: k.defender, landOwner: lo, kind: k.kind, how, reason, rounds: s.round, auto,
+    gold: 0, lostGold: 0, ruhm: 0, artifact: null, levelUp: 0, back: 0, newOwner, all: ids.length, occ: null };
+  const romeSide = fac.indexOf('rom');
+  const romeCities = (romeSide === loSide ? loC : romeSide === ocSide ? ocC : []).length;
+  rep.romeCities = romeCities;
+  const fx = equippedFx(C);
+
+  // Beute: der Schatz eroberter Städte gehört dem Heer, das sie genommen hat (außer es wird vernichtet)
+  for (const pi of [0, 1]) {
+    let b = Math.round(booty[pi] || 0); if (!b) continue;
+    if (pi === 0 && how === 'wiped') continue;              // vernichtetes Heer: die Beute fällt zurück
+    if (fac[pi] === lo) continue;                            // eigene Städte zurückerobert: dort lag nichts mehr
+    if (lo === 'rom') { const t = Math.min(b, C.vault[T] || 0); rep.lostGold += t; C.gold -= t; C.vault[T] = (C.vault[T] || 0) - t; if (C.vault[T] <= 0) delete C.vault[T]; }
+    else C.loot[T] = Math.max(0, lootLeft(C, T) - b);
+    if (fac[pi] === 'rom') rep.gold += Math.round(b * (1 + (fx.lootPct || 0) / 100));
+    else rep.aiBooty = (rep.aiBooty || 0) + b;
+  }
+  // Ein ganzes Land fällt: der restliche Schatz gehört dem Sieger
+  if (newOwner !== lo) {
+    if (lo === 'rom') rep.lostGold += loseVault(C, T);
+    else if (newOwner === 'rom') rep.gold += Math.round(lootLeft(C, T) * (1 + (fx.lootPct || 0) / 100));
+  }
+
+  // Weltkarte aktualisieren
+  if (newOwner !== lo) {
+    C.owner[T] = newOwner; C.garrison[T] = Math.max(2, ocN); C.buildings[T] = {};
+    delete C.occ[T]; delete C.loot[T];
+    if (newOwner === 'rom') C.unrest[T] = 55; else { delete C.unrest[T]; delete C.deploy[T]; }
+  } else {
+    C.garrison[T] = Math.max(1, loN);
+    if (ocC.length) {
+      const share = ocC.reduce((a, id) => a + (vals[id] || 1), 0) / vTot;
+      C.occ[T] = { by: fac[ocSide], cities: spread(ocN, ocC), share: Math.round(share * 100) / 100, since: seasonIndex(C) };
+      rep.occ = { by: fac[ocSide], n: ocC.length, troops: occTroops(C.occ[T]) };
+    } else delete C.occ[T];
+  }
+  if (home && home.n > 0) { home.to = returnHome(C, home.f, T, k.from, home.n); if (home.f === 'rom') rep.back = home.to ? home.n : 0; }
+  // erbeutetes Gold der KI wird zu Kriegern
+  if (rep.aiBooty) { const f = fac.find(x => x !== 'rom'); const at = C.owner[T] === f ? T : home?.f === f && home.to ? home.to : null; if (at) C.garrison[at] += Math.round(rep.aiBooty / 10); }
+
+  // Ruhm, Gold, Statistik aus Roms Sicht
   C.stats.battles++;
   const mul = ruhmMul(C) * (auto ? .5 : 1);
-  if (att === 'rom') {
-    if (attWon) {
-      const surv = Math.max(1, attLeft());
-      C.owner[k.target] = 'rom'; C.garrison[k.target] = surv; C.unrest[k.target] = 55; C.buildings[k.target] = {};
-      const capFall = def !== 'frei' && C.factions[def].capital === k.target;
-      rep.gold = Math.round((wealth(k.target) * 9 + 30) * (1 + (equippedFx(C).lootPct || 0) / 100) * (capFall ? 1.6 : 1));
-      rep.ruhm = Math.round((30 + romeCities * 4 + (capFall ? 40 : 0) + (def === 'frei' ? 0 : 15)) * mul);
+  const other = fac.find(x => x !== 'rom');
+  if (k.attacker === 'rom') {
+    if (newOwner === 'rom' && lo !== 'rom') {
+      rep.result = 'sieg';
+      const capFall = lo !== 'frei' && C.factions[lo].capital === T;
+      rep.ruhm = Math.round((30 + romeCities * 4 + (capFall ? 40 : 0) + (lo === 'frei' ? 0 : 15)) * mul);
       C.stats.won++; C.stats.conquered++; C.stats.cities += romeCities;
-      annal(C, `${terrName(k.target)} erobert${def === 'frei' ? '' : ' (' + factionName(def) + ')'}. ${romeCities} Städte gefallen.`, 'gold');
-      const chance = (auto ? .18 : .38) + (capFall ? .3 : 0) + (def === 'frei' ? -.08 : 0);
+      annal(C, `${terrName(T)} erobert${lo === 'frei' ? '' : ' (' + factionName(lo) + ')'}. ${romeCities} Städte gefallen.`, 'gold');
+      const chance = (auto ? .18 : .38) + (capFall ? .3 : 0) + (lo === 'frei' ? -.08 : 0);
       if (Math.random() < chance) rep.artifact = dropArtifact(C, capFall ? 1 : 0);
-      if (def !== 'frei') { C.factions[def].relRome -= 15; if (capFall) rep.collapse = capitalFell(C, def); }
+      if (lo !== 'frei') { C.factions[lo].relRome -= 15; if (capFall) rep.collapse = capitalFell(C, lo); }
       checkQuests(C, rep);
+    } else if (lo === 'rom' && !C.occ[T]) {
+      rep.result = 'sieg'; rep.ruhm = Math.round(20 * mul); C.stats.won++;
+      annal(C, `Die ${factionName(other)} sind aus ${terrName(T)} vertrieben.`, 'gold');
+    } else if (romeCities && (how === 'hold')) {
+      rep.result = 'teil';
+      const capHeld = lo !== 'rom' && ocC.includes(k.capital);
+      rep.ruhm = lo === 'rom' ? Math.round(6 * mul) : Math.round((romeCities * 4 + (capHeld ? 20 : 0)) * mul * .6);
+      C.stats.cities += lo === 'rom' ? 0 : romeCities;
+      if (lo !== 'rom' && Math.random() < (auto ? .06 : .12)) rep.artifact = dropArtifact(C);
+      if (lo !== 'rom' && lo !== 'frei') C.factions[lo].relRome -= 10;
+      annal(C, lo === 'rom' ? `Der Kampf um ${terrName(T)} geht weiter, Rom hält ${romeCities} Städte.` : `Rom hält ${romeCities} von ${ids.length} Städten in ${terrName(T)}.`, 'gold');
     } else {
-      const back = s.winReason === 'rueckzug' || s.winReason === 'winter' ? Math.round(attLeft() * .75) : 0;
-      C.garrison[k.from] += back;
-      C.garrison[k.target] = Math.max(3, defLeft());
-      rep.ruhm = s.winReason === 'rueckzug' && s.round < 3 ? 0 : Math.round(8 * mul); rep.back = back;
+      rep.result = how === 'wiped' ? 'niederlage' : 'rueckzug';
+      rep.ruhm = how === 'wiped' || (how === 'flee' && s.round < 3) ? 0 : Math.round(8 * mul);
       C.stats.lost++;
-      annal(C, `Der Feldzug gegen ${terrName(k.target)} ist gescheitert${back ? `, ${back} Legionäre kehren heim` : ''}.`, 'bad');
+      annal(C, `Der Feldzug gegen ${terrName(T)} ist gescheitert${rep.back ? `, ${rep.back} Legionäre kehren heim` : ''}.`, 'bad');
     }
-  } else { // Rom verteidigt
-    if (attWon) {
-      C.owner[k.target] = att; C.garrison[k.target] = Math.max(2, attLeft());
-      delete C.unrest[k.target]; C.buildings[k.target] = {};
-      rep.ruhm = 0; C.stats.lost++;
-      annal(C, `${factionName(att)} erobert ${terrName(k.target)}.`, 'bad');
-      if (k.target === 'suedeuropa') { C.ruhm = Math.max(0, C.ruhm - 80); for (const id of owned(C)) C.unrest[id] = clamp((C.unrest[id] || 0) + 20, 0, 100); annal(C, 'Rom ist gefallen! Das Reich ist in Aufruhr.', 'bad'); rep.romeFell = true; }
+  } else { // Rom verteidigt (eigenes Land oder eigene Besatzung)
+    if (newOwner !== lo && lo === 'rom') {
+      rep.result = 'verloren'; C.stats.lost++;
+      annal(C, `${factionName(other)} erobern ${terrName(T)}.`, 'bad');
+      if (T === 'suedeuropa') { C.ruhm = Math.max(0, C.ruhm - 80); for (const id of owned(C)) C.unrest[id] = clamp((C.unrest[id] || 0) + 20, 0, 100); annal(C, 'Rom ist gefallen! Das Reich ist in Aufruhr.', 'bad'); rep.romeFell = true; }
+    } else if (lo !== 'rom' && !C.occ[T]) {
+      rep.result = 'verloren'; C.stats.lost++;
+      annal(C, `Die Besatzung in ${terrName(T)} ist verloren.`, 'bad');
+    } else if (lo === 'rom' && C.occ[T]) {
+      rep.result = 'teilverlust'; C.stats.lost++;
+      annal(C, `Die ${factionName(other)} halten ${ocC.length} Städte in ${terrName(T)}.`, 'bad');
     } else {
-      C.garrison[k.target] = defLeft();
-      rep.ruhm = Math.round(25 * mul); rep.gold = 20 + wealth(k.target) * 3; C.stats.won++; C.stats.defended++;
-      annal(C, `${terrName(k.target)} gegen ${factionName(att)} gehalten.`, 'gold');
-      if (att !== 'frei') C.factions[att].relRome -= 5;
+      rep.result = 'gehalten'; C.stats.won++; C.stats.defended++;
+      rep.ruhm = Math.round((lo === 'rom' ? 25 : 15) * mul);
+      if (lo === 'rom') rep.gold += 20 + wealth(T) * 3;
+      annal(C, `${terrName(T)} gegen ${factionName(other)} gehalten.`, 'gold');
+      if (other !== 'frei') C.factions[other].relRome -= 5;
     }
   }
-  C.gold += rep.gold; C.stats.gold += rep.gold;
+  rep.attWon = rep.result === 'sieg' ? rep.romeAtt : !rep.romeAtt && (rep.result === 'verloren' || rep.result === 'teilverlust');
+  if (rep.gold) deposit(C, rep.gold, C.owner[T] === 'rom' ? T : (k.from && C.owner[k.from] === 'rom' ? k.from : C.depot));
+  C.stats.gold += rep.gold;
   rep.levelUp = addRuhm(C, rep.ruhm);
   C.buffs = {};
   C.battle = null;
+  syncVault(C);
   checkEnd(C);
   return rep;
 }
@@ -377,12 +599,12 @@ export const troopCost = (C, id) => Math.max(3, 8 - talent(C, 'rekruten') * 2 - 
 export function recruit(C, id, n) {
   const cost = troopCost(C, id) * n;
   if (C.owner[id] !== 'rom' || n <= 0 || C.gold < cost) return false;
-  C.gold -= cost; C.garrison[id] += n; return true;
+  spend(C, cost, id); C.garrison[id] += n; return true;
 }
 export function build(C, id, key) {
   const lvl = C.buildings[id]?.[key] || 0, B = BUILD[key];
   if (C.owner[id] !== 'rom' || lvl >= B.max || C.gold < B.cost[lvl]) return false;
-  C.gold -= B.cost[lvl]; (C.buildings[id] ||= {})[key] = lvl + 1;
+  spend(C, B.cost[lvl], id); (C.buildings[id] ||= {})[key] = lvl + 1;
   annal(C, `${B.name} in ${terrName(id)} errichtet.`); return true;
 }
 export function forgeUp(C, key) {
@@ -449,8 +671,14 @@ export function demandTribute(C, f) {
   F.relRome -= 25;
   return { ok: false, text: `${LEADER[f].title} lacht über deine Forderung. Die Beziehungen sind vergiftet.` };
 }
+// Ab welchem Kräfteverhältnis ein Reich einen Vertrag mit Rom bricht
+export const BREACH = { aggressiv: 1.9, gierig: 2.3, ausgewogen: 2.8, vorsichtig: 3.6 };
+export function aiBreak(C, f) {
+  const F = C.factions[f]; F.pact = 0; F.treaty = null; F.relRome -= 20;
+  annal(C, `Die ${factionName(f)} brechen den Vertrag mit Rom!`, 'bad');
+}
 export function breakPact(C, f) {
-  C.factions[f].pact = 0; C.factions[f].relRome -= 60;
+  C.factions[f].pact = 0; C.factions[f].treaty = null; C.factions[f].relRome -= 60;
   for (const o of ORDER) if (C.factions[o] && o !== f) C.factions[o].relRome -= 10;
   C.ruhm = Math.max(0, C.ruhm - 20);
   annal(C, `Rom bricht den Pakt mit ${factionName(f)}.`, 'bad');
@@ -551,12 +779,28 @@ export const EVENTS = {
       { label: () => 'Bestechen (70 Gold)', can: C => C.gold >= 70, run: C => { C.gold -= 70; return 'Die Gerüchte verstummen.'; } },
       { label: () => 'Erhobenen Hauptes ertragen', run: C => { C.ruhm = Math.max(0, C.ruhm - 30); return '−30 Ruhm.'; } },
     ] },
-  gesandter: { img: 'ev_gesandter', title: 'Ein Gesandter', when: C => ORDER.some(f => f !== 'rom' && f !== 'frei' && alive(C, f) && !hasPact(C, f)),
-    make: C => ({ f: pick(ORDER.filter(f => f !== 'rom' && f !== 'frei' && alive(C, f) && !hasPact(C, f))) }),
-    text: (C, x) => `${LEADER[x.f].title} der ${factionName(x.f)} schickt einen Gesandten und bietet Frieden für zwei Jahre an.`,
+  kriegspartei: { img: 'senat', title: 'Die Kriegspartei im Senat', when: C => pactsOf(C).length > 0,
+    make: C => { const f = pick(pactsOf(C)); return { f, g: 40 + owned(C, f).length * 15 }; },
+    text: (C, x) => `Senatoren hetzen gegen den Vertrag mit den ${factionName(x.f)}. Sie verlangen Krieg und drohen, dir die Legionen zu entziehen.`,
     opts: [
-      { label: () => 'Frieden schließen', run: (C, x) => { C.factions[x.f].pact = seasonIndex(C) + 8; C.factions[x.f].relRome = Math.max(20, C.factions[x.f].relRome); annal(C, `Frieden mit ${factionName(x.f)}.`); return 'Der Pakt ist besiegelt.'; } },
-      { label: () => 'Den Gesandten verjagen', run: (C, x) => { C.factions[x.f].relRome -= 20; addRuhm(C, 15); return 'Rom verhandelt nicht. +15 Ruhm.'; } },
+      { label: () => 'Dem Senat folgen: Vertrag brechen', run: (C, x) => { const F = C.factions[x.f]; F.pact = 0; F.treaty = null; F.relRome -= 35; addRuhm(C, 10); annal(C, `Auf Druck des Senats bricht Rom den Vertrag mit den ${factionName(x.f)}.`, 'bad'); return `Der Vertrag ist gebrochen. Die ${factionName(x.f)} sind empört, der Senat jubelt (+10 Ruhm).`; } },
+      { label: () => 'Den Senat beschwichtigen (−25 Ruhm)', run: C => { C.ruhm = Math.max(0, C.ruhm - 25); return 'Der Vertrag hält, dein Ansehen leidet.'; } },
+      { label: x => `Neu verhandeln: Geschenk (${x.g} Gold)`, can: (C, x) => C.gold >= x.g, run: (C, x) => { C.gold -= x.g; const F = C.factions[x.f]; F.pact = Math.max(F.pact, seasonIndex(C) + 4); if (F.treaty) F.treaty.until = F.pact; F.relRome += 10; return `Die ${factionName(x.f)} bekräftigen den Vertrag, er gilt nun mindestens ein weiteres Jahr. Der Senat verstummt.`; } },
+    ] },
+  thronstreit: { img: 'ev_gesandter', title: 'Thronstreit', when: C => pactsOf(C).length > 0,
+    make: C => { const f = pick(pactsOf(C)); return { f, g: 50 + owned(C, f).length * 12 }; },
+    text: (C, x) => `Bei den ${factionName(x.f)} ist ein neuer Herrscher an der Macht. Er erkennt den Vertrag mit Rom nicht an, solange er nicht neu besiegelt wird.`,
+    opts: [
+      { label: x => `Gesandte mit Geschenken (${x.g} Gold)`, can: (C, x) => C.gold >= x.g, run: (C, x) => { C.gold -= x.g; C.factions[x.f].relRome += 5; return 'Der neue Herrscher besiegelt den Vertrag.'; } },
+      { label: () => 'Neu verhandeln ohne Geschenke', run: (C, x) => { const F = C.factions[x.f]; if (Math.random() < clamp(.45 + F.relRome / 150, .1, .85)) return 'Er lässt sich überzeugen. Der Vertrag gilt weiter.'; F.pact = 0; F.treaty = null; annal(C, `Der Vertrag mit den ${factionName(x.f)} ist hinfällig.`, 'bad'); return 'Er lehnt ab. Der Vertrag ist hinfällig, ein Angriff ist wieder möglich.'; } },
+      { label: () => 'Hinnehmen', run: (C, x) => { const F = C.factions[x.f]; F.pact = 0; F.treaty = null; F.relRome -= 10; annal(C, `Der Vertrag mit den ${factionName(x.f)} ist hinfällig.`, 'bad'); return 'Der Vertrag ist hinfällig.'; } },
+    ] },
+  volkszorn: { img: 'ev_aufstand', title: 'Volkszorn', when: C => volkszornCtx(C) !== null,
+    make: C => volkszornCtx(C),
+    text: (C, x) => `Das Volk von ${terrName(x.t)} gibt den ${factionName(x.f)} die Schuld an seiner Not und verlangt, den Vertrag zu brechen. Unruhe ${C.unrest[x.t]} von 100.`,
+    opts: [
+      { label: () => 'Brot und Spiele (60 Gold)', can: C => C.gold >= 60, run: (C, x) => { C.gold -= 60; C.unrest[x.t] = clamp(C.unrest[x.t] - 25, 0, 100); return 'Das Volk beruhigt sich, der Vertrag hält.'; } },
+      { label: () => 'Dem Volk nachgeben: Vertrag brechen', run: (C, x) => { const F = C.factions[x.f]; F.pact = 0; F.treaty = null; F.relRome -= 30; C.unrest[x.t] = clamp(C.unrest[x.t] - 30, 0, 100); annal(C, `Unter dem Druck des Volkes bricht Rom den Vertrag mit den ${factionName(x.f)}.`, 'bad'); return 'Die Menge jubelt. Der Vertrag ist gebrochen.'; } },
     ] },
   schatz: { img: 'schatz', title: 'Ein vergessener Schatz', when: () => true, make: () => ({}),
     text: () => 'Bauern stoßen beim Pflügen auf ein uraltes Grab voller Beigaben.',
@@ -584,6 +828,11 @@ export const EVENTS = {
     ] },
 };
 
+const pactsOf = C => ORDER.filter(f => f !== 'rom' && f !== 'frei' && alive(C, f) && hasPact(C, f));
+function volkszornCtx(C) {
+  for (const t of owned(C)) { if ((C.unrest[t] || 0) < 55) continue; const f = adjW(t).map(n => C.owner[n]).find(o => o !== 'rom' && o !== 'frei' && hasPact(C, o)); if (f) return { t, f }; }
+  return null;
+}
 function rollEvent(C) {
   if (Math.random() > .55) return null;
   const keys = shuffle(Object.keys(EVENTS)).filter(k => EVENTS[k].when(C) && k !== C.lastEvent);
@@ -612,20 +861,29 @@ export function income(C) {
   let g = 0;
   for (const id of owned(C)) {
     const unrest = C.unrest[id] || 0;
-    g += wealth(id) * 2.2 * (1 + (C.buildings[id]?.markt || 0) * .4) * (1 - unrest / 200);
+    g += wealth(id) * 2.2 * (1 + (C.buildings[id]?.markt || 0) * .4) * (1 - unrest / 200) * (1 - (C.occ[id]?.share || 0));
   }
+  for (const id of occOf(C, 'rom')) g += wealth(id) * 2.2 * C.occ[id].share * .7;   // besetzte Städte zahlen widerwillig
   g *= 1 + talent(C, 'steuern') * .12 + (fx.goldPct || 0) / 100;
   let trib = 0;
-  for (const f of ORDER) { const F = C.factions[f]; if (F?.tribute && F.tribute.until > seasonIndex(C) && alive(C, f)) trib += F.tribute.amount; }
-  return { gold: Math.round(g), tribute: trib, upkeep: Math.floor(factionTroops(C, 'rom') / 25) };
+  let pays = 0;
+  for (const f of ORDER) {
+    const F = C.factions[f]; if (!F || !alive(C, f)) continue;
+    if (F.tribute && F.tribute.until > seasonIndex(C)) trib += F.tribute.amount;
+    if (F.romePays && F.romePays.until > seasonIndex(C)) pays += F.romePays.amount;
+  }
+  return { gold: Math.round(g), tribute: trib, upkeep: Math.floor(factionTroops(C, 'rom') / 25), pays };
 }
 
 export function endSeason(C) {
   const D = DIFF[C.diff], rep = { lines: [], battles: [] };
   const inc = income(C);
-  const net = inc.gold + inc.tribute - inc.upkeep;
+  syncVault(C);
+  const net = inc.gold + inc.tribute - inc.upkeep - inc.pays;
   C.gold += net; C.stats.gold += Math.max(0, net);
-  rep.lines.push(`Steuern +${inc.gold} Gold${inc.tribute ? `, Tribut +${inc.tribute}` : ''}${inc.upkeep ? `, Sold −${inc.upkeep}` : ''}.`);
+  rep.lines.push(`Steuern +${inc.gold} Gold${inc.tribute ? `, Tribut +${inc.tribute}` : ''}${inc.upkeep ? `, Sold −${inc.upkeep}` : ''}${inc.pays ? `, Zahlungen an andere Reiche −${inc.pays}` : ''}.`);
+  for (const f of ORDER) { const F = C.factions[f]; if (F?.tribute && F.tribute.until > seasonIndex(C) && alive(C, f)) aiPay(C, f, F.tribute.amount); }
+  for (const f of ORDER) { const F = C.factions[f]; if (F?.romePays && F.romePays.until > seasonIndex(C)) { const cap = F.capital && C.owner[F.capital] === f ? F.capital : owned(C, f)[0]; if (cap) C.garrison[cap] += Math.round(F.romePays.amount / 10); } }
   if (C.gold < 0) { // Sold kann nicht bezahlt werden: Legionäre desertieren
     let n = Math.ceil(-C.gold / 2); C.gold = 0; const lost = n;
     for (const id of owned(C).sort((a, b) => C.garrison[b] - C.garrison[a])) { if (n <= 0) break; const d = Math.min(n, C.garrison[id] - 1); C.garrison[id] -= d; n -= d; }
@@ -644,7 +902,7 @@ export function endSeason(C) {
     if (C.unrest[id] >= 70 && Math.random() < (C.unrest[id] - 55) / 70) {
       const rebels = 5 + Math.round(wealth(id) * .8);
       const r = quickBattle(rebels, C.garrison[id], 0);
-      if (r.attWon) { C.owner[id] = 'frei'; C.garrison[id] = Math.max(3, r.A); delete C.unrest[id]; rep.lines.push(`Aufstand! ${terrName(id)} fällt an die Aufständischen.`); annal(C, `Aufstand in ${terrName(id)}: das Land ist verloren.`, 'bad'); }
+      if (r.attWon) { const lostG = loseVault(C, id); if (lostG) rep.lines.push(`Der Schatz von ${terrName(id)} (${lostG} Gold) ist verloren.`); C.owner[id] = 'frei'; C.garrison[id] = Math.max(3, r.A); delete C.unrest[id]; delete C.deploy[id]; rep.lines.push(`Aufstand! ${terrName(id)} fällt an die Aufständischen.`); annal(C, `Aufstand in ${terrName(id)}: das Land ist verloren.`, 'bad'); }
       else { C.garrison[id] = Math.max(1, r.D); C.unrest[id] = 30; rep.lines.push(`Aufstand in ${terrName(id)} niedergeschlagen.`); annal(C, `Aufstand in ${terrName(id)} niedergeschlagen.`); }
     }
   }
@@ -656,7 +914,7 @@ export function endSeason(C) {
     const f = C.owner[id]; if (f === 'rom') continue;
     if (f === 'frei') { if (C.garrison[id] < 8 + wealth(id)) C.garrison[id] += 1; continue; }
     const capB = C.factions[f].capital === id ? 3 : 0;
-    C.garrison[id] += Math.round((2 + wealth(id) / 5 + capB) * D.grow);
+    C.garrison[id] += Math.round((2 + wealth(id) / 5 + capB) * D.grow * (1 - (C.occ[id]?.share || 0) * .7));
   }
   // Pakte, Beziehungen
   for (const f of ORDER) { const F = C.factions[f]; if (!F) continue; F.relRome = clamp(Math.round(F.relRome * .97), -100, 100); }
@@ -669,16 +927,29 @@ export function endSeason(C) {
     const per = { aggressiv: 1.25, gierig: 1.05, ausgewogen: 1, vorsichtig: .8 }[F.persona] || 1;
     let n = D.attacks + (F.persona === 'aggressiv' && seasonIndex(C) > 8 ? 1 : 0);
     const moves = [];
+    const pact = hasPact(C, f);
     for (const from of owned(C, f)) {
-      const g = C.garrison[from]; if (g < 8) continue;
+      const g = C.garrison[from];
+      // Befreiung: römische Besatzung im eigenen Land vertreiben
+      const ro = C.occ[from];
+      if (ro && ro.by === 'rom' && g >= 6 && (!pact || Math.random() < .25)) {
+        const ratio = g / (occTroops(ro) * 1.4 + 2);
+        if (ratio >= 1.2 / Math.sqrt(D.aggro * per) && (!pact || ratio >= BREACH[F.persona])) moves.push({ from, to: from, score: ratio * per * D.aggro + .4, army: 0, breach: pact });
+      }
+      if (g < 8) continue;
       for (const to of adjW(from)) {
         const o = C.owner[to]; if (o === f) continue;
-        if (o === 'rom' && (hasPact(C, f) || seasonIndex(C) < 2)) continue;
+        const oc = C.occ[to];
+        if (oc && !(o === 'rom' && oc.by === f)) continue;   // fremde Besatzungen: nicht einmischen
+        if (o === 'rom' && seasonIndex(C) < 2) continue;
+        const breach = o === 'rom' && pact;
         if (o !== 'rom' && o !== 'frei' && C.factions[o].pact > seasonIndex(C) && Math.random() < .5) continue;
-        const defS = C.garrison[to] + cities(to) * .7 + (o === 'rom' ? (C.buildings[to]?.festung || 0) * 4 + 3 : 0);
-        const ratio = (g - 4) / defS;
-        let score = ratio * per * D.aggro + (o === 'frei' ? .25 : 0) + (o === 'rom' ? (-C.factions[f].relRome / 150) : 0) + Math.random() * .3;
-        if (ratio >= 1.35 / Math.sqrt(D.aggro * per)) moves.push({ from, to, score, army: g - 4 });
+        const own = oc ? occTroops(oc) : 0;
+        const defS = C.garrison[to] + cities(to) * .7 * (1 - (oc?.share || 0)) + (o === 'rom' ? (C.buildings[to]?.festung || 0) * 4 + 3 : 0);
+        const ratio = (g - 4 + own) / defS;
+        if (breach && (ratio < BREACH[F.persona] || Math.random() > .3)) continue;   // Vertragsbruch nur bei großem Vorteil
+        let score = ratio * per * D.aggro + (o === 'frei' ? .25 : 0) + (o === 'rom' ? (-C.factions[f].relRome / 150) + vaultOf(C, to) / 400 : 0) + Math.random() * .3;
+        if (ratio >= 1.35 / Math.sqrt(D.aggro * per)) moves.push({ from, to, score, army: g - 4, breach });
       }
     }
     moves.sort((a, b) => b.score - a.score);
@@ -686,12 +957,20 @@ export function endSeason(C) {
     for (const m of moves) { if (n <= 0) break; if (used.has(m.from) || used.has(m.to)) continue; used.add(m.from); used.add(m.to); n--; atks.push({ f, ...m }); }
   }
   for (const a of atks) {
+    if (a.from === a.to) {   // Befreiung
+      if (C.owner[a.to] === a.f && C.occ[a.to]?.by === 'rom') { if (a.breach) aiBreak(C, a.f); C.queue.push({ type: 'verteidigung', f: a.f, from: a.to, target: a.to, army: 0, kind: 'befreiung', breach: a.breach }); }
+      continue;
+    }
     if (C.owner[a.from] !== a.f || C.garrison[a.from] < 8) continue;
     const army = Math.min(a.army, C.garrison[a.from] - 4);
     const o = C.owner[a.to];
     if (o === a.f) continue;
     C.garrison[a.from] -= army;
-    if (o === 'rom') { C.queue.push({ type: 'verteidigung', f: a.f, from: a.from, target: a.to, army }); continue; }
+    if (o === 'rom') {
+      if (a.breach) aiBreak(C, a.f);
+      C.queue.push({ type: 'verteidigung', f: a.f, from: a.from, target: a.to, army, breach: a.breach, kind: C.occ[a.to]?.by === a.f ? 'fortsetzen' : 'eroberung' });
+      continue;
+    }
     const D2 = Math.round(C.garrison[a.to] + cities(a.to) * .7);
     const r = quickBattle(army, D2, o !== 'frei' && C.factions[o].capital === a.to ? 1 : 0, aiMods(C, a.f), o === 'frei' ? {} : aiMods(C, o, true));
     if (r.attWon) {
@@ -705,7 +984,17 @@ export function endSeason(C) {
     }
   }
   // Tribut-Ende, Pakt-Ende
-  for (const f of ORDER) { const F = C.factions[f]; if (F?.tribute && F.tribute.until <= seasonIndex(C)) F.tribute = null; }
+  for (const f of ORDER) {
+    const F = C.factions[f]; if (!F) continue;
+    if (F.tribute && F.tribute.until <= seasonIndex(C)) F.tribute = null;
+    if (F.romePays && F.romePays.until <= seasonIndex(C)) F.romePays = null;
+    if (F.treaty && F.treaty.until <= seasonIndex(C)) { annal(C, `Der Vertrag mit den ${factionName(f)} ist ausgelaufen.`); F.treaty = null; }
+  }
+  for (const id of Object.keys(C.loot)) {
+    if (C.owner[id] === 'rom') { delete C.loot[id]; continue; }
+    const full = lootFull(C, id); C.loot[id] = Math.min(full, C.loot[id] + full * .15);
+    if (C.loot[id] >= full) delete C.loot[id];
+  }
 
   // Jahreszeit weiter
   C.season++; if (C.season > 3) { C.season = 0; C.year++; }
@@ -717,6 +1006,7 @@ export function endSeason(C) {
   else if (Math.random() < .3) newQuest(C);
   const ev = rollEvent(C); if (ev) C.queue.push(ev);
   recordHistory(C);
+  syncVault(C);
   checkEnd(C);
   return rep;
 }
@@ -740,6 +1030,7 @@ export function resolveEvent(C, item, optIdx) {
   const E = EVENTS[item.key]; const o = E.opts[optIdx];
   if (o.can && !o.can(C, item.ctx)) return null;
   const text = o.run(C, item.ctx);
+  syncVault(C);
   annal(C, `${E.title}: ${text}`);
   checkEnd(C);
   return text;
@@ -754,6 +1045,44 @@ export async function autoBattle(C, g) {
   }
   if (g.s.phase !== 'over') { g.s.winner = 1; g.s.winReason = 'winter'; g.s.phase = 'over'; }
   return applyBattle(C, g.s, { auto: true });
+}
+
+// Ist ein angekündigter Angriff auf Rom noch möglich? Sonst kehrt das Heer heim.
+export function defenseValid(C, it) {
+  if (it.kind === 'befreiung') return C.owner[it.target] === it.f && C.occ[it.target]?.by === 'rom';
+  return C.owner[it.target] === 'rom' && (!C.occ[it.target] || C.occ[it.target].by === it.f) && !(hasPact(C, it.f) && !it.breach);
+}
+export function cancelAttack(C, it) { if (it.army && C.owner[it.from] === it.f) C.garrison[it.from] += it.army; }
+
+// Probeschlachten mit Bots: Wie oft gewinnt der Angreifer? (Prognosen vor Entscheidungen, Verhandlungen)
+function runBots(g, max = 2e5) {
+  let steps = 0;
+  while (g.s.phase !== 'over' && steps < max) { for (const _ of botTurn(g)) { if (++steps > max) break; } if (g.s.phase !== 'over') g.endTurn(); }
+  if (g.s.phase !== 'over') { g.s.winner = 1; g.s.winReason = 'winter'; g.s.phase = 'over'; }
+}
+const tally = (out, g) => {
+  const ids = Object.keys(g.s.owner), a = ids.filter(id => g.s.owner[id] === 0).length;
+  if (g.s.winner === 0 && (g.s.winReason === 'eroberung' || g.s.winReason === 'vernichtung')) out.att++;
+  else if (g.s.winReason === 'abgewehrt' || a === 0) out.def++;
+  else out.mixed++;
+  out.share += a / ids.length;
+};
+export async function simulate(C, opts, n = 12) {
+  const out = { att: 0, def: 0, mixed: 0, share: 0, n };
+  for (let i = 0; i < n; i++) { const g = await setupBattle(C, { ...opts, human: false }); runBots(g); tally(out, g); }
+  return { pAtt: out.att / n, pDef: out.def / n, pMixed: out.mixed / n, share: out.share / n, n };
+}
+// laufende Schlacht vom aktuellen Stand aus mehrfach zu Ende spielen lassen
+export function simulateFrom(state, n = 10) {
+  const out = { att: 0, def: 0, mixed: 0, share: 0, n };
+  for (let i = 0; i < n; i++) {
+    const s = JSON.parse(JSON.stringify(state));
+    s.players.forEach(p => { p.human = false; p.bot ||= 'mittel'; });
+    const g = new Game(s);
+    if (g.s.pendingMove) g.move(g.s.pendingMove.max);
+    runBots(g, 1.2e5); tally(out, g);
+  }
+  return { pAtt: out.att / n, pDef: out.def / n, pMixed: out.mixed / n, share: out.share / n, n };
 }
 
 // Grobe Einschätzung für die Vorschau eines Feldzugs

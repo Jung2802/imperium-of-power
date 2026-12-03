@@ -323,6 +323,8 @@ export class Game {
   conquer(from, to, dice, res) {
     const s = this.s, att = this.cur(), defIdx = s.owner[to], def = s.players[defIdx];
     s.owner[to] = att.idx; s.troops[to] = 0;
+    // Schatz der Stadt (Karriere): geht an das Heer, das sie erobert
+    if (s.treasure && s.treasure[to]) { res.loot = s.treasure[to]; (s.booty ||= [])[att.idx] = (s.booty[att.idx] || 0) + s.treasure[to]; s.treasure[to] = 0; }
     att.stats.conquered++;
     att.conqueredThisTurn = true;
     res.conquered = true;
@@ -406,12 +408,28 @@ export class Game {
   }
 
   // Rückzug aus einer Eroberungsschlacht: überlebende Truppen ziehen ab
+  // noch nicht gesetzte Verstärkung bleibt beim Heer, wenn die Schlacht mitten im Zug endet
+  flushReinf() {
+    const s = this.s; if (s.phase !== 'reinforce' || !(s.reinforcements > 0)) return;
+    const mine = this.owned(this.cur().idx).sort((a, b) => s.troops[b] - s.troops[a]);
+    if (mine[0]) s.troops[mine[0]] += s.reinforcements;
+    s.reinforcements = 0;
+  }
   retreat() {
     const s = this.s, q = s.conquest; if (!q || s.phase === 'over') return 0;
+    this.flushReinf();
     const left = this.owned(q.attacker).reduce((a, id) => a + s.troops[id], 0);
     s.winner = q.defender; s.winReason = 'rueckzug'; s.phase = 'over'; s.retreatTroops = left;
     this.log(`${s.players[q.attacker].name} zieht sich zurück.`);
     return left;
+  }
+  // Schlacht beenden, ohne sie zu entscheiden: 'halten' (Stellungen bleiben) oder 'frieden' (Vertrag)
+  settle(reason) {
+    const s = this.s, q = s.conquest; if (!q || s.phase === 'over') return false;
+    this.flushReinf();
+    s.winner = q.defender; s.winReason = reason; s.phase = 'over';
+    this.log(reason === 'frieden' ? 'Die Waffen schweigen: Frieden.' : `${s.players[q.attacker].name} hält die eroberten Städte.`);
+    return true;
   }
   // Fortschritt einer Eroberungsschlacht für die Anzeige
   conquestStatus() {

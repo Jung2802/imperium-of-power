@@ -376,6 +376,25 @@ export function floatText(id, txt, color) {
   const e = el('text', { x: t.cx, y: t.cy - 9, class: 'float', fill: color }, board.fx); e.textContent = txt;
   setTimeout(() => e.remove(), 1150);
 }
+// dauerhafte Markierungen auf der Karte (Angriffspfeil, Ring um ein bedrohtes Land)
+export function mark(from, to) {
+  if (!board || !G) return;
+  const b = G.T.get(to); if (!b) return;
+  if (from && from !== to && G.T.get(from)) {
+    const a = G.T.get(from);
+    const mx = (a.cx + b.cx) / 2, my = (a.cy + b.cy) / 2 - Math.hypot(b.cx - a.cx, b.cy - a.cy) * 0.25;
+    el('path', { d: `M${a.cx},${a.cy}Q${mx},${my} ${b.cx},${b.cy}`, class: 'arrow mark mark--arrow' }, board.fx);
+  }
+  el('circle', { cx: b.cx, cy: b.cy, r: 15, class: 'mark mark--ring' }, board.fx);
+}
+export function clearMarks() { board?.fx.querySelectorAll('.mark').forEach(e => e.remove()); }
+export function focusOn(id) {
+  if (!board || !G) return; const t = G.T.get(id); if (!t) return;
+  // heranzoomen (höchstens auf ein Drittel der Kartenbreite) und das Land über die untere Leiste rücken
+  const v = board.vb, k = Math.min(1, G.map.width / 3 / v.w); v.w *= k; v.h *= k;
+  const dockTop = ($('#dock')?.getBoundingClientRect().top || innerHeight) / innerHeight;
+  v.x = t.cx - v.w / 2; v.y = t.cy - v.h * Math.max(.3, Math.min(.5, dockTop * .55)); clampView(); applyView();
+}
 export function pop(id) { const g = board.chips[id].g; g.classList.remove('is-pop'); void g.getBBox(); g.classList.add('is-pop'); }
 export function arrow(from, to, ms = 600) {
   if (!visible(from) && !visible(to)) return;
@@ -391,7 +410,7 @@ function renderHud() {
   if (hooks.hud?.()) return;
   const p = G.cur();
   const q = G.conquestStatus?.();
-  const qtxt = q ? ` · Städte ${q.held}/${q.need}${q.hasCapital ? ' · Hauptstadt ✓' : ''} · Runde ${G.s.round}/${G.s.conquest.maxRounds}` : '';
+  const qtxt = (q ? ` · Städte ${q.held}/${q.need}${q.hasCapital ? ' · Hauptstadt ✓' : ''} · Runde ${G.s.round}/${G.s.conquest.maxRounds}` : '') + (hooks.hudExtra?.() || '');
   $('#hudPlayer').innerHTML = `<div class="pchip">${avatar(p)}<div><b>${esc(p.name)}</b><small>${q ? '' : 'Runde ' + G.s.round + ' · '}${p.human ? PHASE[G.s.phase] : 'am Zug'}${qtxt}</small></div></div>`;
   const h = human();
   $('#cardCount').textContent = h.cards.length;
@@ -584,6 +603,7 @@ export function playIntro(eyebrow, title, vs, img) {
 }
 
 function afterRoll(res) {
+  if (res.loot) setTimeout(() => G && floatText(res.to, `+${res.loot} G`, '#e2c27a'), 380);
   if (res.la) floatText(res.from, '−' + res.la, '#ff8f80');
   if (res.ld) floatText(res.to, '−' + res.ld, '#ff8f80');
   pop(res.to); if (res.la) pop(res.from);
@@ -710,6 +730,7 @@ async function nextTurn(first) {
     if (!first) threatWarnings();
     if (G.s.conquest && G.s.conquest.maxRounds - G.s.round <= 2 && G.s.conquest.attacker === p.idx) toast(`Der Winter naht: noch ${G.s.conquest.maxRounds - G.s.round + 1} Runde(n), dann muss das Heer abziehen.`, true);
     if (G.s.mustTrade) openCards();
+    hooks.turnStart?.(G);
     return;
   }
   await runBot();

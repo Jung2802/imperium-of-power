@@ -1,5 +1,5 @@
 // Offline-Speicher: Beim ersten Öffnen wird alles geladen, danach läuft das Spiel ohne Internet.
-const VERSION = 'imperium-v7';
+const VERSION = 'imperium-v8';
 const FILES = [
   './', 'assets/fonts/cinzel-latin-400-normal.woff2', 'assets/fonts/cinzel-latin-600-normal.woff2', 'assets/fonts/cinzel-latin-700-normal.woff2',
   'assets/fonts/inter-latin-400-normal.woff2', 'assets/fonts/inter-latin-500-normal.woff2', 'assets/fonts/inter-latin-600-normal.woff2',
@@ -14,14 +14,14 @@ const FILES = [
   'assets/img/niederlage-hoch.webp', 'assets/img/niederlage.webp', 'assets/img/og.jpg', 'assets/img/schatz.webp', 'assets/img/schmiede.webp',
   'assets/img/senat.webp', 'assets/img/triumph-hoch.webp', 'assets/img/triumph.webp', 'assets/store/1-menu.webp', 'assets/store/2-karriere.webp',
   'assets/store/4-schlacht.webp', 'CNAME', 'css/career.css', 'css/legal.css', 'css/style.css', 'datenschutz.html', 'impressum.html', 'index.html',
-  'js/ai.js', 'js/audio.js', 'js/career-ui.js', 'js/career.js', 'js/config.js', 'js/engine.js', 'js/laender/aegypten.js', 'js/laender/afghanistan.js',
-  'js/laender/alaska.js', 'js/laender/alberta.js', 'js/laender/argentinien.js', 'js/laender/brasilien.js', 'js/laender/britannien.js',
-  'js/laender/china.js', 'js/laender/groenland.js', 'js/laender/index.js', 'js/laender/indien.js', 'js/laender/indonesien.js', 'js/laender/irkutsk.js',
-  'js/laender/island.js', 'js/laender/jakutsk.js', 'js/laender/japan.js', 'js/laender/kamtschatka.js', 'js/laender/kongo.js', 'js/laender/madagaskar.js',
-  'js/laender/mittelamerika.js', 'js/laender/mongolei.js', 'js/laender/nahost.js', 'js/laender/neuguinea.js', 'js/laender/nordafrika.js',
-  'js/laender/nordeuropa.js', 'js/laender/nwt.js', 'js/laender/ontario.js', 'js/laender/ostafrika.js', 'js/laender/ostaustralien.js', 'js/laender/ostusa.js',
-  'js/laender/peru.js', 'js/laender/quebec.js', 'js/laender/siam.js', 'js/laender/sibirien.js', 'js/laender/skandinavien.js', 'js/laender/suedafrika.js',
-  'js/laender/suedeuropa.js', 'js/laender/ukraine.js', 'js/laender/ural.js', 'js/laender/venezuela.js', 'js/laender/westaustralien.js',
+  'js/ai.js', 'js/audio.js', 'js/career-ui.js', 'js/career.js', 'js/config.js', 'js/diplomatie.js', 'js/engine.js', 'js/laender/aegypten.js',
+  'js/laender/afghanistan.js', 'js/laender/alaska.js', 'js/laender/alberta.js', 'js/laender/argentinien.js', 'js/laender/brasilien.js',
+  'js/laender/britannien.js', 'js/laender/china.js', 'js/laender/groenland.js', 'js/laender/index.js', 'js/laender/indien.js', 'js/laender/indonesien.js',
+  'js/laender/irkutsk.js', 'js/laender/island.js', 'js/laender/jakutsk.js', 'js/laender/japan.js', 'js/laender/kamtschatka.js', 'js/laender/kongo.js',
+  'js/laender/madagaskar.js', 'js/laender/mittelamerika.js', 'js/laender/mongolei.js', 'js/laender/nahost.js', 'js/laender/neuguinea.js',
+  'js/laender/nordafrika.js', 'js/laender/nordeuropa.js', 'js/laender/nwt.js', 'js/laender/ontario.js', 'js/laender/ostafrika.js', 'js/laender/ostaustralien.js',
+  'js/laender/ostusa.js', 'js/laender/peru.js', 'js/laender/quebec.js', 'js/laender/siam.js', 'js/laender/sibirien.js', 'js/laender/skandinavien.js',
+  'js/laender/suedafrika.js', 'js/laender/suedeuropa.js', 'js/laender/ukraine.js', 'js/laender/ural.js', 'js/laender/venezuela.js', 'js/laender/westaustralien.js',
   'js/laender/westeuropa.js', 'js/laender/westusa.js', 'js/map-data.js', 'js/ui.js', 'manifest.webmanifest', 'robots.txt', 'sitemap.xml',
 ];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });

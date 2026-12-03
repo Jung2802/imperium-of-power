@@ -22,6 +22,8 @@ function rollMod(n, rerolls = 0) {
 
 // Mauern über Stufe 3 machen eine Stadt praktisch uneinnehmbar (20 gegen 6 nur noch 39 % bei Stufe 4)
 export const MAX_WALL = 3;
+// Stellschrauben der Schlachtbalance (tools/staerke.mjs misst sie)
+export const BAL = { wallCap: 3 };
 
 export class Game {
   constructor(state) {
@@ -79,7 +81,9 @@ export class Game {
       for (const id of free.splice(0, n)) { s.owner[id] = barb.idx; s.troops[id] = 2 + rnd(2); }
     }
     const real = s.players.filter(p => !p.barb);
-    free.forEach((id, i) => { const p = real[i % real.length]; s.owner[id] = p.idx; s.troops[id] = 1; });
+    // reiner Zufall: Gebiete gemischt, Reihenfolge der Spieler gemischt (wer übrige Gebiete bekommt), Startspieler ausgelost
+    const order = shuffle([...real]);
+    free.forEach((id, i) => { const p = order[i % order.length]; s.owner[id] = p.idx; s.troops[id] = 1; });
     let start = START_TROOPS[real.length] || 20;
     // größere Karten bekommen etwas mehr Truppen
     start = Math.max(start, Math.ceil(free.length / real.length) + 10);
@@ -117,7 +121,7 @@ export class Game {
         p.mission = m;
       }
     }
-    s.turn = s.players.findIndex(p => !p.barb);
+    s.first = real[rnd(real.length)].idx; s.turn = s.first;
     g.log(`Runde 1 beginnt.`);
     g.startTurn();
     return g;
@@ -252,6 +256,20 @@ export class Game {
     const c = s.deck.pop(); if (c) p.cards.push(c); return c;
   }
 
+  // Karriere: Truppen aus angrenzenden eigenen Ländern nachziehen (nur in der eigenen Verstärkungsphase)
+  reserve(pi = this.s.turn) {
+    const r = this.s.career?.res?.[pi]; if (!r) return 0;
+    return Math.max(0, Object.values(r.lands).reduce((a, v) => a + v, 0) - r.used);
+  }
+  pullReserve(n) {
+    const s = this.s, r = s.career?.res?.[s.turn];
+    if (!r || s.phase !== 'reinforce') return 0;
+    n = Math.min(Math.floor(n) || 0, this.reserve()); if (n <= 0) return 0;
+    r.used += n; s.reinforcements += n;
+    this.log(`${this.cur().name} zieht ${n} Mann nach.`);
+    return n;
+  }
+
   place(id, n = 1) {
     const s = this.s, p = this.cur();
     if (s.phase !== 'reinforce' || s.owner[id] !== p.idx || s.mustTrade) return 0;
@@ -282,7 +300,7 @@ export class Game {
     const base = (this.s.walls && this.s.walls[id]) || 0;
     if (!base) return 0;
     const dm = this.s.players[this.s.owner[id]]?.mods || {};
-    return Math.max(0, Math.min(MAX_WALL, base + (dm.wallBonus || 0)) - ((attacker.mods && attacker.mods.siege) || 0));
+    return Math.max(0, Math.min(BAL.wallCap, base + (dm.wallBonus || 0)) - ((attacker.mods && attacker.mods.siege) || 0));
   }
   // ein Würfelwurf. Gibt Ergebnis zurück
   roll(from, to, attDice = 3) {
@@ -394,7 +412,8 @@ export class Game {
       i = (i + 1) % s.players.length;
       if (s.players[i].alive) break;
     }
-    if (i <= s.turn) {
+    const n = s.players.length, f = s.first || 0;
+    if ((i - f + n) % n <= (s.turn - f + n) % n) {
       s.round++; this.log(`Runde ${s.round} beginnt.`);
       const q = s.conquest;
       if (q && q.maxRounds && s.round > q.maxRounds) {

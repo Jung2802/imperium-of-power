@@ -273,7 +273,14 @@ hooks.hudExtra = () => {
   const sum = pi => Object.keys(s.owner).reduce((a, id) => a + (s.owner[id] === pi ? s.troops[id] : 0), 0);
   const b = Math.round(s.booty?.[ri] || 0);
   const res = pi => s.phase === 'reinforce' && g.cur().idx === pi ? s.reinforcements || 0 : 0;   // noch nicht gesetzte Truppen zählen mit
-  return ` · Du ${sum(ri) + res(ri)} : ${sum(1 - ri) + res(1 - ri)} Feind${b ? ` · Beute ${b} G` : ''}`;
+  const rv = g.reserve(ri);
+  return ` · Du ${sum(ri) + res(ri)} : ${sum(1 - ri) + res(1 - ri)} Feind${rv ? ` · Reserve ${rv}` : ''}${b ? ` · Beute ${b} G` : ''}`;
+};
+// Zugbeginn in der Länderschlacht: auf bereitstehende Reserven hinweisen
+hooks.turnStart = g => {
+  const k = g?.s.career; if (!k || getUI().mode !== 'schlacht') return;
+  const ri = k.attacker === 'rom' ? 0 : 1, rv = g.reserve(ri);
+  if (rv > 0 && g.s.turn === ri && g.s.phase === 'reinforce' && !g.s.mustTrade) setTimeout(() => toast(`${rv} Legionäre warten in den Nachbarländern. Über „Lage“ kannst du sie nachziehen.`), 1600);
 };
 hooks.hud = () => {
   if (!inWorld()) {
@@ -549,9 +556,15 @@ function openBattleDiplo() {
   const booty = Math.round(s.booty?.[ri] || 0);
   const canHold = ri === 0 && mineIds.length > 0;
   const tries = (s.talks ||= { n: 0 });
+  const resv = g.reserve(ri), foeRes = g.reserve(1 - ri);
+  const resFrom = Object.keys(k.res?.[ri]?.lands || {}).map(id => K.terrName(id)).join(', ');
+  const canPull = myTurn && s.phase === 'reinforce' && g.cur().idx === ri && !s.mustTrade;
   const S = sheet(`${sheetHead('Lage der Schlacht')}
     <div class="landhead landhead--4" style="--c:${fColor('rom')}"><div><b>${sum(ri)}</b><small>Dein Heer</small></div><div><b>${sum(1 - ri)}</b><small>Feind</small></div><div><b>${mineIds.length}/${ids.length}</b><small>Städte</small></div><div><b class="gold">${booty}</b><small>Beute</small></div></div>
     <p class="note simline" id="bSim">Probeschlachten laufen …</p>
+    ${resv ? `<div class="bitem bitem--col"><div><b>Truppen nachziehen</b><small>In den Nachbarländern stehen ${resv} Legionäre bereit (${resFrom}, je 2 bleiben daheim). Sie kommen sofort als Nachschub dazu und werden wie gewohnt auf deine Städte gesetzt.${foeRes ? ` Auch der Feind hat noch ${foeRes} Mann in Reserve.` : ''}</small></div>
+      ${canPull ? `<div class="dock__row"><input type="range" class="range" id="bN" min="1" max="${resv}" value="${resv}"><span class="big" id="bV">${resv}</span><button class="btn btn--sm btn--primary" id="bPull">Nachziehen</button></div>` : '<small class="muted">Nachziehen geht zu Beginn deines Zuges, bevor du Truppen setzt.</small>'}</div>`
+      : foeRes ? `<p class="note">Der Feind hat noch ${foeRes} Mann in Reserve in seinen Nachbarländern.</p>` : ''}
     ${foe !== 'frei' ? `<div class="bitem"><div><b>Friedensverhandlung</b><small>Die ${K.factionName(foe)} prüfen jedes Angebot nach ihrem Vorteil und rechnen dagegen, was sie im Kampf noch gewinnen könnten.${tries.n >= 3 ? ' Die Gesandten sind abgereist.' : ''}</small></div><button class="btn btn--sm btn--ghost" id="bTalk" ${myTurn && tries.n < 3 ? '' : 'disabled'}>Verhandeln</button></div>` : '<p class="note">Mit freien Stämmen gibt es keine Verträge.</p>'}
     ${canHold ? `<div class="bitem"><div><b>Städte halten</b><small>Der Feldzug endet jetzt. Deine ${mineIds.length} Städte bleiben als Besatzung römisch, mit bis zu ${Math.min(sum(0), k.A)} Legionären. Die Beute (${booty} G) gehört Rom, die übrigen Städte bleiben beim Gegner.</small></div><button class="btn btn--sm btn--primary" id="bHold" ${myTurn ? '' : 'disabled'}>Halten</button></div>` : ''}
     ${myTurn ? '' : '<p class="note muted">Entscheiden kannst du in deinem Zug.</p>'}
@@ -564,6 +577,12 @@ function openBattleDiplo() {
       onAccept: t => { battleDeal = t; g.settle('frieden'); render(); finish(); } });
   };
   if ($('#bHold', S)) $('#bHold', S).onclick = () => { closeSheet(); g.settle('halten'); render(); finish(); };
+  const bn = $('#bN', S);
+  if (bn) {
+    const upd = () => { $('#bV', S).textContent = bn.value; bn.style.setProperty('--p', ((bn.value - 1) / Math.max(1, resv - 1) * 100) + '%'); };
+    bn.oninput = upd; upd();
+    $('#bPull', S).onclick = () => { const n = g.pullReserve(+bn.value); closeSheet(); if (n) { sound.march?.(); toast(`${n} Legionäre rücken nach. Setze sie auf deine Städte.`, true); } render(); };
+  }
 }
 
 // ---------- Verhandeln ----------

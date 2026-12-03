@@ -271,6 +271,12 @@ export function migrate(C) {
 }
 
 // Einfluss aller Boni auf die Legionen in einer Schlacht
+// Stellschrauben der Länderschlachten (gemessen mit tools/staerke.mjs)
+// fromPool: die Grundbesatzung jeder Stadt (1 Mann) kommt aus der Garnison statt als unsichtbare Miliz obendrauf.
+// Gemessen (Konsul, Bot gegen Bot): 20:20 → 34 % Sieg des Angreifers, 30:20 → 84 %, 40:20 → 97 %, 60:20 → 100 %;
+// gegen Rüstung 1 + Festung: 40:20 → 53 %, 80:22 → 91 %. Vorher: 20:20 → 4 %, 40:20 → 63 %, 80:22 mit Festung → 50–67 %.
+export const BAL = { reserve: true, militia: 1, bigCity: 1, capital: 2, fromPool: true, defInc: 1, festCapOnly: false };
+
 export function romeMods(C, defending = false) {
   const fx = equippedFx(C), F = C.forge, b = C.buffs || {};
   const m = {
@@ -281,7 +287,7 @@ export function romeMods(C, defending = false) {
     shieldwall: (talent(C, 'schildwall') || fx.shieldwall) ? 1 : 0,
     reinf: (defending ? 1 : 3) + talent(C, 'logistik') + (F.reiterei >= 2 ? F.reiterei - 1 : 0) + (fx.reinf || 0) + (b.reinf || 0),
   };
-  if (defending) m.incomeMul = .85;
+  if (defending) m.incomeMul = .85 * BAL.defInc;
   return m;
 }
 export const armyPct = C => (equippedFx(C).armyPct || 0) + talent(C, 'veteranen') * 8 + C.forge.feldzeichen * 5;
@@ -290,7 +296,7 @@ export const startCards = C => talent(C, 'kartenkunde') + (equippedFx(C).startCa
 function aiMods(C, f, defending) {
   const t = tech(C, f), D = DIFF[C.diff];
   const m = { atkReroll: t >= 1 ? 1 : 0, defReroll: t >= 2 ? 1 : 0, siege: t >= 3 ? 1 : 0, reinf: defending ? 0 : 3 };
-  if (defending) m.incomeMul = f === 'frei' ? D.defMul * .8 : D.defMul;
+  if (defending) m.incomeMul = (f === 'frei' ? D.defMul * .8 : D.defMul) * BAL.defInc;
   if (t >= 3 && defending) m.shieldwall = 1;
   return m;
 }
@@ -346,15 +352,19 @@ export async function setupBattle(C, { target, from, army = 0, attacker, defende
   const src = ids.filter(id => owner[id] !== loSide);
   const dist = {}; const q = [...src]; src.forEach(id => dist[id] = 0);
   while (q.length) { const c = q.shift(); for (const n of Tm.get(c).adj) if (dist[n] === undefined) { dist[n] = dist[c] + 1; q.push(n); } }
-  for (const id of loCities) { troops[id] = 1; const t = Tm.get(id); if (t.val >= 3) troops[id] += 1; if (id === capital) troops[id] += 2; }
+  const G = C.garrison[target];
+  let pool = G;
+  for (const id of loCities) {
+    const t = Tm.get(id); let m = (t.val >= 3 ? BAL.bigCity : 0) + (id === capital ? BAL.capital : 0);
+    if (BAL.fromPool && pool > 0) { pool--; m += 1; } else m += BAL.militia;   // jede Stadt braucht mindestens einen Mann
+    troops[id] = Math.max(1, m);
+  }
   const dep = lo === 'rom' ? (C.deploy?.[target] || 'verteilt') : 'verteilt';
   const weight = id => {
     const t = Tm.get(id), d = dist[id] ?? 4, v = t.val || 1;
     if (dep === 'grenze') return v * .5 + (id === capital ? 1 : 0) + Math.max(0, 4 - d) * 2.5;
     return v + (id === capital ? 4 : 0) + Math.max(0, 3 - d);
   };
-  const G = C.garrison[target];
-  let pool = G;
   if (dep === 'zentral' && loCities.includes(capital)) { const c = Math.round(G * .6); troops[capital] += c; pool -= c; }
   const W = loCities.reduce((a, id) => a + weight(id), 0) || 1;
   let rest = pool;
@@ -364,7 +374,7 @@ export async function setupBattle(C, { target, from, army = 0, attacker, defende
   // Mauern: Karte + Festung bzw. Technik des Landesherrn (nur in seinen Städten)
   const walls = {};
   const fest = lo === 'rom' ? (C.buildings[target]?.festung || 0) : (lo !== 'frei' && tech(C, lo) >= 2 ? 1 : 0);
-  for (const t of map.territories) { const own = owner[t.id] === loSide; const w = Math.min(MAX_WALL, (t.walls || 0) + (own && (t.val >= 2 || t.capital) ? fest : 0)); if (w) walls[t.id] = w; }
+  for (const t of map.territories) { const own = owner[t.id] === loSide; const w = Math.min(MAX_WALL, (t.walls || 0) + (own && (BAL.festCapOnly ? t.capital : (t.val >= 2 || t.capital)) ? fest : 0)); if (w) walls[t.id] = w; }
 
   // Schätze in den Städten des Landesherrn: wer eine Stadt erobert, nimmt ihren Schatz mit
   const treasure = {};
@@ -397,8 +407,19 @@ export async function setupBattle(C, { target, from, army = 0, attacker, defende
   const atkWorld = A + (kind === 'fortsetzen' ? occN : kind === 'befreiung' ? G : 0);
   const defWorld = kind === 'befreiung' ? occN : G;
   g.s.treasure = treasure; g.s.booty = [0, 0];
+  // Reserven: angrenzende eigene Länder können Truppen nachschicken. Rom lässt 2 Mann daheim (du entscheidest selbst),
+  // die Bots behalten gut ein Drittel zur eigenen Verteidigung.
+  const resOf = f => {
+    if (f === 'frei' || !BAL.reserve) return null;
+    const lands = {};
+    for (const n of adjW(target)) if (n !== target && C.owner[n] === f && !(C.occ[n] && C.occ[n].by !== f)) {
+      const g0 = C.garrison[n] || 0, keep = f === 'rom' ? 2 : Math.max(4, Math.round(g0 * .35));
+      if (g0 - keep > 0) lands[n] = g0 - keep;
+    }
+    return { lands, used: 0 };
+  };
   g.s.career = { target, from, army, A: Math.max(1, atkWorld), G: defWorld, D0: sumSide(1), attacker, defender, entry, capital, landOwner: lo, kind,
-    vals: Object.fromEntries(map.territories.map(t => [t.id, t.val || 1])), occBy: occ?.by || null };
+    vals: Object.fromEntries(map.territories.map(t => [t.id, t.val || 1])), occBy: occ?.by || null, res: [resOf(attacker), resOf(defender)] };
   return g;
 }
 export const factionName = f => ({ rom: 'Rom', germanen: 'Germanen', karthago: 'Karthago', sparta: 'Sparta', mongolen: 'Mongolen', ritter: 'Kreuzritter', samurai: 'Samurai', azteken: 'Azteken', inka: 'Inka', frei: 'Freie Stämme' }[f] || f);
@@ -440,6 +461,14 @@ export function applyBattle(C, s, { auto = false, outcome = null } = {}) {
   const mine = pi => ids.filter(id => s.owner[id] === pi);
   const sum = pi => mine(pi).reduce((a, id) => a + s.troops[id], 0);
   const reason = s.winReason, booty = s.booty || [0, 0];
+  // nachgezogene Truppen: aus den Nachbarländern abziehen (größte Reserve zuerst) und dem Heer zurechnen
+  for (const pi of [0, 1]) {
+    const r = k.res?.[pi]; if (!r?.used || r.booked) continue;
+    let left = r.used;
+    for (const [id, sp] of Object.entries(r.lands).sort((a, b) => b[1] - a[1])) { const t = Math.min(left, sp, Math.max(0, (C.garrison[id] || 0) - 1)); C.garrison[id] -= t; left -= t; if (!left) break; }
+    if (pi === 0) k.A += r.used; else { k.G += r.used; k.D0 += r.used; }
+    r.booked = true;
+  }
   let how = outcome;
   if (!how) {
     if (reason === 'eroberung' || reason === 'vernichtung') how = 'conquer';
@@ -971,7 +1000,7 @@ export function endSeason(C) {
       C.queue.push({ type: 'verteidigung', f: a.f, from: a.from, target: a.to, army, breach: a.breach, kind: C.occ[a.to]?.by === a.f ? 'fortsetzen' : 'eroberung' });
       continue;
     }
-    const D2 = Math.round(C.garrison[a.to] + cities(a.to) * .7);
+    const D2 = Math.round(C.garrison[a.to] + 2);   // wie in den Länderschlachten: nur Hauptstadt und große Städte haben Extra-Wachen
     const r = quickBattle(army, D2, o !== 'frei' && C.factions[o].capital === a.to ? 1 : 0, aiMods(C, a.f), o === 'frei' ? {} : aiMods(C, o, true));
     if (r.attWon) {
       C.owner[a.to] = a.f; C.garrison[a.to] = Math.max(2, r.A);

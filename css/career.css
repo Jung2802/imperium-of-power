@@ -218,3 +218,8 @@
   color: var(--text); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; word-break: break-all; }
 .xfer__in:focus { outline: none; border-color: var(--gold-dim, rgba(216, 181, 106, .5)); }
 #xMsg:empty { display: none; }
+
+/* Truppen nachziehen */
+.bitem--col { flex-direction: column; align-items: stretch; }
+.bitem--col .dock__row { margin-top: 8px; gap: 10px; }
+.bitem--col .dock__row .range { flex: 1; }

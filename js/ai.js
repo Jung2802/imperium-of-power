@@ -726,9 +726,22 @@ function* barbarianTurn(g) {
   }
 }
 
+// Karriere: Reserve aus den Nachbarländern nachziehen. Angreifer wollen gut doppelt so stark sein wie der Rest
+// des Verteidigers, Verteidiger ein Drittel stärker als der Angreifer.
+function pullReserve(g) {
+  const s = g.s, me = s.turn, avail = g.reserve(me);
+  if (avail <= 0 || s.phase !== 'reinforce') return;
+  const ids = Object.keys(s.owner), sum = pi => ids.reduce((a, id) => a + (s.owner[id] === pi ? s.troops[id] : 0), 0);
+  const mine = sum(me) + s.reinforcements, foe = sum(1 - me);
+  const att = s.conquest?.attacker === me;
+  const want = Math.ceil(foe * (att ? 2.2 : 1.35) - mine);
+  if (want > 0) g.pullReserve(Math.min(avail, want));
+}
+
 export function* botTurn(g) {
   const p = g.cur();
   if (p.barb) { yield* barbarianTurn(g); return; }
+  if (g.s.career) pullReserve(g);
   const L = levelFor(p);
   const c = mkCtx(g, L);
   yield* reinforce(c);

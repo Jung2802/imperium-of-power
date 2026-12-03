@@ -210,3 +210,11 @@
   .cbtn span { font-size: 6.8px; letter-spacing: 0; }
   .decide__btns .btn { height: 38px; }
 }
+
+/* Spielstand übertragen */
+.xfer { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
+.xfer__head { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-weight: 500; color: var(--text); }
+.xfer__in { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r-s); background: rgba(255, 255, 255, .03);
+  color: var(--text); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; word-break: break-all; }
+.xfer__in:focus { outline: none; border-color: var(--gold-dim, rgba(216, 181, 106, .5)); }
+#xMsg:empty { display: none; }

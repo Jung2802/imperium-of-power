@@ -53,6 +53,101 @@ hooks.menu = () => {
   $('#btnCareer').textContent = has ? 'Karriere fortsetzen' : 'Karriere';
 };
 $('#btnCareer').onclick = () => { renderCareerSetup(); show('csetup'); };
+
+// ---------- Spielstand auf ein anderes Gerät übertragen (ohne Konto, ohne Server) ----------
+// Alles unter "imp.*" wird gepackt (gzip, Base64url) und hinter "#stand=" an die Adresse gehängt.
+// Der Teil nach "#" wird vom Browser nie an den Server geschickt.
+const XFER = '#stand=';
+const impKeys = () => { const a = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^imp\.[A-Za-z]+$/.test(k)) a.push(k); } return a; };
+async function gz(bytes, dir) {
+  const S = dir ? CompressionStream : DecompressionStream;
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new S('gzip'))).arrayBuffer());
+}
+async function packState() {
+  const data = {}; for (const k of impKeys()) data[k] = localStorage.getItem(k);
+  let out = new TextEncoder().encode(JSON.stringify({ v: 1, data })), tag = 'IMP0';
+  if (window.CompressionStream) { out = await gz(out, true); tag = 'IMP1'; }
+  let s = ''; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
+  return tag + '.' + btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function unpackState(text) {
+  const m = String(text).match(/IMP([01])\.([A-Za-z0-9_-]{20,})/); if (!m) throw new Error('kein Code');
+  let bytes = Uint8Array.from(atob(m[2].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  if (m[1] === '1') { if (!window.DecompressionStream) throw new Error('alt'); bytes = await gz(bytes, false); }
+  const o = JSON.parse(new TextDecoder().decode(bytes));
+  if (o?.v !== 1 || !o.data || typeof o.data !== 'object') throw new Error('ungültig');
+  const data = {};
+  for (const [k, v] of Object.entries(o.data)) {
+    // nur eigene Schlüssel, nur Text, kein HTML: ein fremder Link darf nichts ins Spiel einschleusen
+    if (!/^imp\.[A-Za-z]+$/.test(k) || typeof v !== 'string' || v.length > 2e6 || /[<>]/.test(v)) throw new Error('ungültig');
+    JSON.parse(v); data[k] = v;
+  }
+  return data;
+}
+function careerLine(sv) {
+  try { return `<b>${esc(sv.name)}</b> · Rang ${+sv.level || 1} · ${esc(K.dateText(sv))} · ${K.owned(sv).length} von ${K.WORLD.territories.length} Ländern`; }
+  catch { return 'eine Karriere'; }
+}
+async function importFlow(text) {
+  let data;
+  try { data = await unpackState(text); } catch {
+    await modal({ img: 'karriere', eyebrow: 'Spielstand übernehmen', title: 'Das hat nicht geklappt', text: '<p>Der Link oder Code ist unvollständig oder beschädigt. Kopiere ihn auf dem anderen Gerät noch einmal ganz.</p>', btns: [{ label: 'Schließen', primary: true }] });
+    return;
+  }
+  let sv = null; try { sv = data['imp.karriere'] ? JSON.parse(data['imp.karriere']) : null; } catch {}
+  const cur = store.get();
+  const i = await modal({ img: 'karriere', eyebrow: 'Spielstand übernehmen', title: 'Auf dieses Gerät übernehmen?',
+    text: `<p>${sv ? careerLine(sv) : 'Der Spielstand enthält keine Karriere, nur Einstellungen' + (data['imp.save'] ? ' und ein schnelles Spiel' : '') + '.'}</p>
+      ${cur ? `<p class="note">Der Spielstand auf diesem Gerät (${careerLine(cur)}) wird dabei ersetzt.</p>` : ''}`,
+    btns: [{ label: 'Abbrechen' }, { label: 'Übernehmen', primary: true }] });
+  if (i !== 1) return;
+  for (const k of impKeys()) localStorage.removeItem(k);
+  for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v);
+  location.reload();
+}
+async function openTransfer() {
+  let url = '';
+  try { url = location.origin + location.pathname + XFER + await packState(); } catch {}
+  const has = !!store.get() || impKeys().includes('imp.save');
+  let take = null;
+  const p = modal({ img: 'karriere', eyebrow: 'Auf einem anderen Gerät weiterspielen', title: 'Spielstand übertragen',
+    text: `<p>Dein Spielstand passt in einen Link. Schick ihn dir selbst, etwa per WhatsApp oder E-Mail, und öffne ihn auf dem anderen Gerät. Du brauchst kein Konto, und der Spielstand läuft über keinen Server.</p>
+      ${has && url ? `<div class="xfer"><button class="btn btn--primary btn--sm" id="xSend">Link senden</button><button class="btn btn--sm" id="xCopy">Link kopieren</button></div>
+      <p class="note">Ist das Spiel dort als App installiert, kopiere den Link, öffne die App und füge ihn unten unter „Hierher holen“ ein.</p>`
+        : '<p class="note">Auf diesem Gerät gibt es noch keinen Spielstand zum Senden.</p>'}
+      <p class="xfer__head">Hierher holen</p>
+      <textarea id="xIn" class="xfer__in" rows="3" placeholder="Link oder Code hier einfügen" spellcheck="false" autocapitalize="off" aria-label="Link oder Code einfügen"></textarea>
+      <div class="xfer">${navigator.clipboard?.readText ? '<button class="btn btn--sm" id="xPaste">Aus Zwischenablage</button>' : ''}<button class="btn btn--sm" id="xTake">Übernehmen</button></div>
+      <p class="note" id="xMsg" aria-live="polite"></p>`,
+    btns: [{ label: 'Schließen' }] });
+  const msg = t => { $('#xMsg').textContent = t; };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); msg('Link kopiert.'); }
+    catch { const ta = $('#xIn'); ta.value = url; ta.select(); msg('Link markiert: jetzt kopieren.'); }
+  };
+  const close = () => $('#modalBtns button')?.click();
+  $('#xSend')?.addEventListener('click', async () => {
+    if (!navigator.share) return copy();
+    try { await navigator.share({ title: 'Imperium of Power', text: 'Mein Spielstand für Imperium of Power', url }); } catch (e) { if (e?.name !== 'AbortError') copy(); }
+  });
+  $('#xCopy')?.addEventListener('click', copy);
+  $('#xPaste')?.addEventListener('click', async () => {
+    try { $('#xIn').value = await navigator.clipboard.readText(); msg(''); } catch { msg('Kein Zugriff auf die Zwischenablage. Füge den Link von Hand ein.'); }
+  });
+  $('#xTake').addEventListener('click', () => {
+    const v = $('#xIn').value.trim();
+    if (!/IMP[01]\./.test(v)) { msg('Das ist kein Imperium-Link. Füge den ganzen Link ein.'); return; }
+    take = v; close();
+  });
+  await p;
+  if (take) importFlow(take);
+}
+$('#btnTransfer').onclick = openTransfer;
+if (location.hash.startsWith(XFER)) {
+  const code = location.hash.slice(XFER.length);
+  history.replaceState(null, '', location.pathname + location.search);
+  setTimeout(() => importFlow(code), 2700);   // nach dem Ladebild
+}
 $$('#csetup [data-back]').forEach(b => b.onclick = openMenu);
 
 function renderCareerSetup() {

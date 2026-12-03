@@ -70,6 +70,17 @@ async function packState() {
   let s = ''; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
   return tag + '.' + btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+// Prüft den ENTSCHLÜSSELTEN Wert: jeder Text (auch Schlüssel) ohne < > und nur endliche Zahlen.
+// So hilft auch "<" im JSON nicht, HTML einzuschleusen.
+function cleanJSON(x, depth = 0) {
+  if (depth > 40) return false;
+  if (x === null || typeof x === 'boolean') return true;
+  if (typeof x === 'number') return Number.isFinite(x);
+  if (typeof x === 'string') return !/[<>]/.test(x);
+  if (typeof x !== 'object') return false;
+  for (const [k, v] of Object.entries(x)) if (/[<>]/.test(k) || !cleanJSON(v, depth + 1)) return false;
+  return true;
+}
 async function unpackState(text) {
   const m = String(text).match(/IMP([01])\.([A-Za-z0-9_-]{20,})/); if (!m) throw new Error('kein Code');
   let bytes = Uint8Array.from(atob(m[2].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -79,8 +90,9 @@ async function unpackState(text) {
   const data = {};
   for (const [k, v] of Object.entries(o.data)) {
     // nur eigene Schlüssel, nur Text, kein HTML: ein fremder Link darf nichts ins Spiel einschleusen
-    if (!/^imp\.[A-Za-z]+$/.test(k) || typeof v !== 'string' || v.length > 2e6 || /[<>]/.test(v)) throw new Error('ungültig');
-    JSON.parse(v); data[k] = v;
+    if (!/^imp\.[A-Za-z]+$/.test(k) || typeof v !== 'string' || v.length > 2e6) throw new Error('ungültig');
+    if (!cleanJSON(JSON.parse(v))) throw new Error('ungültig');
+    data[k] = v;
   }
   return data;
 }

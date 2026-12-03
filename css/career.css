@@ -53,8 +53,10 @@
 .cbtn span { font: 600 8px/1 var(--display); letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
 @media (max-width: 760px) {
   .hud { flex-wrap: wrap; }
-  .cbar { order: 3; width: 100%; justify-content: flex-start; overflow-x: auto; }
-  .cbtn { min-width: 52px; height: 46px; }
+  .hud__actions:has(.cbar) { width: 100%; }
+  .cbar { order: 3; flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+  .cbtn { min-width: 0; padding: 0 2px; height: 46px; }
+  .cbtn span { font-size: 7.5px; letter-spacing: .02em; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
   .pchip--career .res--ruhm { display: none; }
 }
 
@@ -108,10 +110,10 @@
 .art em { display: block; color: var(--text-3); font-size: 12px; margin-top: 4px; line-height: 1.4; }
 .art--big { margin-top: 6px; }
 .artlist { display: grid; gap: 8px; margin: 12px 0; }
-.artbtn { display: block; width: 100%; border-radius: var(--r-s); transition: transform .2s var(--ease); position: relative; }
-.artbtn .art { opacity: .6; }
-.artbtn.is-on .art { opacity: 1; box-shadow: 0 0 0 1px var(--r) inset, 0 0 24px -8px var(--r); }
-.artbtn.is-on::after { content: "angelegt"; position: absolute; top: 8px; right: 10px; font: 600 9px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--gold-2); }
+.artrow { display: flex; align-items: center; gap: 10px; padding: 2px 0; }
+.artrow .art { flex: 1; min-width: 0; }
+.artrow.is-on .art { box-shadow: 0 0 0 1px var(--r) inset, 0 0 24px -8px var(--r); }
+.artrow .btn { flex: none; min-width: 84px; }
 .annals { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 0; }
 .annals li { padding: 9px 0 9px 14px; border-left: 2px solid var(--line-2); font-size: 13px; color: var(--text-2); line-height: 1.45; }
 .annals li small { display: block; font: 600 9.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--text-3); }

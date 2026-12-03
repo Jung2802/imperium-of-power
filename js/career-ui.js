@@ -387,11 +387,24 @@ function openHero() {
   $$('[data-t]', S).forEach(b => b.onclick = () => { if (K.learn(C, b.dataset.t)) { sound.horn(); save(); refresh(); openHero(); } });
 }
 function openTreasure() {
+  const full = C.equipped.length >= K.slots(C);
+  const order = [...C.equipped.filter(id => C.artifacts.includes(id)), ...C.artifacts.filter(id => !C.equipped.includes(id))];
   const S = sheet(`${sheetHead('Schatzkammer')}<div class="sheetimg"><img src="${IMG('schatz')}" alt=""></div>
-    <p class="note">Angelegt: ${C.equipped.length} von ${K.slots(C)} Plätzen. Tippe ein Artefakt an, um es an- oder abzulegen.</p>
-    <div class="artlist">${C.artifacts.map(id => `<button class="artbtn ${C.equipped.includes(id) ? 'is-on' : ''}" data-a="${id}">${artifactHTML(id, true)}</button>`).join('')}</div>
-    <p class="note muted">${Object.keys(K.ARTIFACTS).length - C.artifacts.length} Artefakte sind noch irgendwo in der Welt verborgen.</p>`);
-  $$('[data-a]', S).forEach(b => b.onclick = () => { if (!K.toggleEquip(C, b.dataset.a)) toast('Alle Plätze sind belegt. Lege zuerst ein anderes Artefakt ab.'); save(); openTreasure(); });
+    <p class="note">Angelegt: <b>${C.equipped.length} von ${K.slots(C)}</b> Plätzen. Nur angelegte Artefakte wirken.${full && C.artifacts.length > C.equipped.length ? ' Alle Plätze belegt: Mit „Tauschen“ ersetzt du ein angelegtes Artefakt.' : ''}</p>
+    <div class="artlist">${order.map(id => { const on = C.equipped.includes(id);
+      return `<div class="artrow ${on ? 'is-on' : ''}">${artifactHTML(id, true)}<button class="btn btn--sm ${on ? 'btn--ghost' : 'btn--primary'}" data-a="${id}">${on ? 'Ablegen' : full ? 'Tauschen' : 'Anlegen'}</button></div>`; }).join('')}</div>
+    <p class="note muted">${Object.keys(K.ARTIFACTS).length - C.artifacts.length} Artefakte sind noch irgendwo in der Welt verborgen. Mehr Plätze gibt das Talent „Sammler“.</p>`);
+  $$('[data-a]', S).forEach(b => b.onclick = async () => {
+    const id = b.dataset.a;
+    if (C.equipped.includes(id) || C.equipped.length < K.slots(C)) { K.toggleEquip(C, id); save(); refresh(); openTreasure(); return; }
+    // alle Plätze belegt: fragen, welches angelegte Artefakt weichen soll
+    const eq = [...C.equipped];
+    const i = await modal({ img: 'schatz', eyebrow: 'Schatzkammer', title: K.ARTIFACTS[id].name,
+      text: `<p>Alle ${K.slots(C)} Plätze sind belegt. Welches Artefakt soll dafür abgelegt werden?</p>${artifactHTML(id, true)}`,
+      btns: [...eq.map(e => ({ label: esc(K.ARTIFACTS[e].name) })), { label: 'Abbrechen', primary: true }] });
+    if (i < eq.length) { K.toggleEquip(C, eq[i]); K.toggleEquip(C, id); save(); refresh(); toast(`<b>${esc(K.ARTIFACTS[id].name)}</b> ist angelegt.`, true); }
+    openTreasure();
+  });
 }
 function openSenate() {
   const now = K.seasonIndex(C);

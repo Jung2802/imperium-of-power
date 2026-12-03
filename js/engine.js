@@ -20,6 +20,9 @@ function rollMod(n, rerolls = 0) {
   return r.sort((a, b) => b - a);
 }
 
+// Mauern über Stufe 3 machen eine Stadt praktisch uneinnehmbar (20 gegen 6 nur noch 39 % bei Stufe 4)
+export const MAX_WALL = 3;
+
 export class Game {
   constructor(state) {
     this.s = state;
@@ -279,7 +282,7 @@ export class Game {
     const base = (this.s.walls && this.s.walls[id]) || 0;
     if (!base) return 0;
     const dm = this.s.players[this.s.owner[id]]?.mods || {};
-    return Math.max(0, base + (dm.wallBonus || 0) - ((attacker.mods && attacker.mods.siege) || 0));
+    return Math.max(0, Math.min(MAX_WALL, base + (dm.wallBonus || 0)) - ((attacker.mods && attacker.mods.siege) || 0));
   }
   // ein Würfelwurf. Gibt Ergebnis zurück
   roll(from, to, attDice = 3) {

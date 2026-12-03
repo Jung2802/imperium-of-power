@@ -2,7 +2,7 @@
 // Auf der Weltkarte stehen Garnisonen; jeder Angriff auf ein Land ist eine eigene, lange
 // Eroberungsschlacht auf der Länderkarte (Stadt um Stadt), siehe setupBattle().
 import { MAPS } from './map-data.js';
-import { Game, registerMaps, rnd, shuffle } from './engine.js';
+import { Game, registerMaps, rnd, shuffle, MAX_WALL } from './engine.js';
 import { botTurn } from './ai.js';
 import { LAENDER, loadLand } from './laender/index.js';
 
@@ -251,7 +251,7 @@ export async function setupBattle(C, { target, from, army, attacker, defender, h
   // Mauern: Karte + Festung des Verteidigers (falls Rom verteidigt)
   const walls = {};
   const fest = defender === 'rom' ? (C.buildings[target]?.festung || 0) : (tech(C, defender) >= 2 ? 1 : 0) * (defender === 'frei' ? 0 : 1);
-  for (const t of map.territories) { const w = (t.walls || 0) + (t.val >= 2 || t.capital ? fest : 0); if (w) walls[t.id] = w; }
+  for (const t of map.territories) { const w = Math.min(MAX_WALL, (t.walls || 0) + (t.val >= 2 || t.capital ? fest : 0)); if (w) walls[t.id] = w; }
 
   const D = DIFF[C.diff];
   const romeP = (side) => ({ name: C.name, faction: 'rom', human, bot: human ? undefined : 'mittel', mods: romeMods(C, side === 'def'), startCards: side === 'att' ? startCards(C) : 0 });

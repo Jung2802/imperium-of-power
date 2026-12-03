@@ -483,18 +483,20 @@ function dockMove(m, title, verb, done, cancel) {
   if (cancel) $('#mCancel', d).onclick = cancel;
 }
 
-function dieHTML(v, p, lose) {
-  const f = F(p); const on = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] }[v];
-  return `<span class="die is-roll ${lose ? 'is-lose' : ''}" style="--c:${f.color};--ink:${f.ink}">${Array.from({ length: 9 }, (_, i) => `<i style="opacity:${on.includes(i + 1) ? 1 : 0}"></i>`).join('')}</span>`;
+// v = Wert inklusive Bonus (Mauer, Sturmangriff), bonus = darin enthaltener Zuschlag
+function dieHTML(v, p, lose, bonus = 0) {
+  const f = F(p), face = Math.max(1, Math.min(6, v - bonus));
+  const on = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] }[face];
+  return `<span class="die is-roll ${lose ? 'is-lose' : ''}" style="--c:${f.color};--ink:${f.ink}">${Array.from({ length: 9 }, (_, i) => `<i style="opacity:${on.includes(i + 1) ? 1 : 0}"></i>`).join('')}${bonus ? `<b class="die__bonus">+${bonus}</b>` : ''}</span>`;
 }
 function dockBattle(last) {
   const s = G.s, a = ui.sel, t = ui.target, A = s.players[s.owner[a]], D = s.players[s.owner[t]];
   let dice = '';
   if (last) {
     const pairs = Math.min(last.ra.length, last.rd.length);
-    dice = `<div class="dock__row" style="justify-content:center;gap:18px"><div class="dice">${last.ra.map((v, i) => dieHTML(v, A, i < pairs && v <= last.rd[i])).join('')}</div>
+    dice = `<div class="dock__row" style="justify-content:center;gap:18px"><div class="dice">${last.ra.map((v, i) => dieHTML(v, A, i < pairs && v <= last.rd[i], i === 0 ? last.charge || 0 : 0)).join('')}</div>
       <span class="vs">${last.la ? '−' + last.la : ''} · ${last.ld ? '−' + last.ld : ''}${last.wall ? `<br><small class="wallnote">Mauer +${last.wall}</small>` : ''}</span>
-      <div class="dice">${last.rd.map((v, i) => dieHTML(v, D, i < pairs && last.ra[i] > v)).join('')}</div></div>`;
+      <div class="dice">${last.rd.map((v, i) => dieHTML(v, D, i < pairs && last.ra[i] > v, i === 0 ? last.wall || 0 : 0)).join('')}</div></div>`;
   }
   const wv = G.wallOf(t, A);
   const d = dock(`<div class="duel"><div class="side">${avatar(A)}<div><b>${s.troops[a]}</b><small>${esc(G.T.get(a).name)}</small></div></div>
@@ -601,12 +603,14 @@ function attackOnce() {
 async function attackBlitz() {
   if (ui.busy) return; ui.busy = true;
   let res, k = 0;
-  while (G.canAttack(ui.sel, ui.target)) {
-    res = G.roll(ui.sel, ui.target);
-    if (k++ < 6) { sound.clash(.35); afterRoll(res); render(); dockBattle(res); await sleep(140); }
-    if (res.conquered) break;
-  }
-  ui.busy = false;
+  try {
+    while (G.canAttack(ui.sel, ui.target)) {
+      res = G.roll(ui.sel, ui.target);
+      if (k++ < 6) { sound.clash(.35); afterRoll(res); render(); dockBattle(res); await sleep(140); }
+      if (res.conquered) break;
+    }
+  } catch (e) { console.error(e); }
+  finally { ui.busy = false; }
   if (!res) return;
   afterRoll(res);
   if (res.conquered) return conquered(res);
@@ -758,7 +762,13 @@ const CARD_ICON = {
   adler: `<svg viewBox="0 0 24 24">${EMBLEMS.adler}</svg>`,
 };
 export function sheet(html) {
-  const S = $('#sheet'); S.innerHTML = html; S.classList.add('is-open');
+  const S = $('#sheet');
+  // dasselbe Blatt neu zeichnen (z. B. nach Anlegen eines Artefakts): Scrollposition behalten
+  const title = h => (h.match(/<h2 class="h2">([^<]*)</) || [])[1];
+  const same = S.classList.contains('is-open') && $('.sheet__head h2', S)?.textContent === title(html);
+  const top = S.scrollTop;
+  S.innerHTML = html; S.classList.add('is-open');
+  if (same) S.scrollTop = top;
   $('[data-close]', S)?.addEventListener('click', closeSheet);
   return S;
 }

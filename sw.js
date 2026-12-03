@@ -1,5 +1,5 @@
 // Offline-Speicher: Beim ersten Öffnen wird alles geladen, danach läuft das Spiel ohne Internet.
-const VERSION = 'imperium-v6';
+const VERSION = 'imperium-v7';
 const FILES = [
   './', 'assets/fonts/cinzel-latin-400-normal.woff2', 'assets/fonts/cinzel-latin-600-normal.woff2', 'assets/fonts/cinzel-latin-700-normal.woff2',
   'assets/fonts/inter-latin-400-normal.woff2', 'assets/fonts/inter-latin-500-normal.woff2', 'assets/fonts/inter-latin-600-normal.woff2',
@@ -13,7 +13,7 @@ const FILES = [
   'assets/img/karriere.webp', 'assets/img/kommandant-portrait.webp', 'assets/img/kommandant.webp', 'assets/img/legion-hoch.webp', 'assets/img/legion.webp',
   'assets/img/niederlage-hoch.webp', 'assets/img/niederlage.webp', 'assets/img/og.jpg', 'assets/img/schatz.webp', 'assets/img/schmiede.webp',
   'assets/img/senat.webp', 'assets/img/triumph-hoch.webp', 'assets/img/triumph.webp', 'assets/store/1-menu.webp', 'assets/store/2-karriere.webp',
-  'assets/store/4-schlacht.webp', 'css/career.css', 'css/legal.css', 'css/style.css', 'datenschutz.html', 'impressum.html', 'index.html',
+  'assets/store/4-schlacht.webp', 'CNAME', 'css/career.css', 'css/legal.css', 'css/style.css', 'datenschutz.html', 'impressum.html', 'index.html',
   'js/ai.js', 'js/audio.js', 'js/career-ui.js', 'js/career.js', 'js/config.js', 'js/engine.js', 'js/laender/aegypten.js', 'js/laender/afghanistan.js',
   'js/laender/alaska.js', 'js/laender/alberta.js', 'js/laender/argentinien.js', 'js/laender/brasilien.js', 'js/laender/britannien.js',
   'js/laender/china.js', 'js/laender/groenland.js', 'js/laender/index.js', 'js/laender/indien.js', 'js/laender/indonesien.js', 'js/laender/irkutsk.js',

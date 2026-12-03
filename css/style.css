@@ -247,6 +247,8 @@ img { display: block; max-width: 100%; }
 .die i { width: 4px; height: 4px; border-radius: 50%; background: var(--ink, #fff); place-self: center; opacity: 0; }
 .die.is-roll { animation: roll .35s var(--ease); }
 .die.is-lose { opacity: .35; }
+.die { position: relative; }
+.die__bonus { position: absolute; right: -7px; top: -8px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--gold); color: #120d05; font: 700 9.5px/15px var(--body, Inter, sans-serif); text-align: center; box-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
 @keyframes roll { 0% { transform: rotate(-25deg) scale(.6); } 60% { transform: rotate(10deg) scale(1.1); } }
 
 /* Slider */
@@ -286,7 +288,7 @@ img { display: block; max-width: 100%; }
 .mission { padding: 16px; border: 1px solid var(--gold-dim); border-radius: var(--r-m); background: rgba(201, 162, 77, .05); font: 500 15px/1.5 var(--ui); }
 
 /* Hinweise */
-.toasts { position: absolute; top: calc(66px + var(--safe-t)); left: 50%; transform: translateX(-50%); display: grid; gap: 6px; pointer-events: none; width: min(440px, 90vw); z-index: 15; }
+.toasts { position: absolute; top: calc(66px + var(--safe-t)); left: 50%; transform: translateX(-50%); display: grid; gap: 6px; pointer-events: none; width: min(440px, 90vw); z-index: 30; /* über offenen Blättern (20), unter Dialogen (40) */ }
 .toast { padding: 10px 16px; border-radius: 8px; background: rgba(9, 13, 20, .9); border: 1px solid var(--line-2); font-size: 13.5px; text-align: center;
   animation: toastIn .4s var(--ease), toastOut .5s var(--ease-in) 2.8s forwards; }
 .toast b { font-weight: 600; }
